@@ -22,9 +22,11 @@ if os.path.isdir(_CUDA_COMPAT) and "__REEL_WATCHER_RESTARTED" not in os.environ:
 
 import glob
 import io
+import re
 import shutil
 import subprocess
 import tempfile
+import time
 
 import ctranslate2
 import requests as _requests
@@ -275,21 +277,95 @@ def _source_from_url(url: str) -> str:
     return ""
 
 
-@mcp.tool()
-def get_transcript(url: str, lang: str = "en") -> str:
-    """Get all text content from a short-form video or image carousel URL.
+_VALID_MODES = {"full", "summary", "caption"}
+_VALID_FIELDS = {
+    "url",
+    "content",
+    "caption",
+    "transcript",
+    "slides",
+    "creator",
+    "posted",
+    "views",
+    "likes",
+    "tags",
+}
+_FULL_TEXT_FIELDS = {"content", "transcript", "slides"}
 
-    Returns a structured string containing any combination of:
-    - [Caption]: the post caption written by the creator
-    - [Transcript]: speech-to-text from video audio (GPU-accelerated via Whisper)
-    - [Slides]: OCR text from image carousel slides
 
-    Supports YouTube, YouTube Shorts, TikTok, Instagram Reels, and Instagram carousels.
-    """
-    hit = cache.cache_get(url)
-    if hit:
-        return hit["content"]
+def _validate_mode(mode: str) -> str:
+    if mode not in _VALID_MODES:
+        raise ValueError(f"mode must be one of {sorted(_VALID_MODES)}")
+    return mode
 
+
+def _normalize_fields(fields: list[str] | tuple[str, ...] | None) -> list[str]:
+    if fields is None:
+        return ["url", "content"]
+    if isinstance(fields, str):
+        fields = [field.strip() for field in fields.split(",") if field.strip()]
+    normalized = list(fields)
+    if not normalized:
+        raise ValueError("fields must include at least one field")
+    unknown = [field for field in normalized if field not in _VALID_FIELDS]
+    if unknown:
+        raise ValueError(f"unknown fields: {', '.join(unknown)}")
+    return normalized
+
+
+def _cache_age_days(post: dict | None) -> int | None:
+    if not post or not post.get("fetched_at"):
+        return None
+    return max(0, int((time.time() - post["fetched_at"]) // 86400))
+
+
+def _extract_summary(content: str, sentences: int = 3) -> str:
+    text = (
+        content.replace("[Caption]\n", "")
+        .replace("[Transcript]\n", "")
+        .replace("[Slides]\n", "")
+    )
+    split = re.split(r"(?<=[.!?])\s+", text.strip())
+    summary = " ".join(sentence.strip() for sentence in split[:sentences] if sentence.strip())
+    return summary or text.strip()
+
+
+def _content_for_mode(post: dict, mode: str) -> str:
+    _validate_mode(mode)
+    if mode == "caption":
+        return post.get("caption") or ""
+    content = post.get("content") or ""
+    if mode == "summary":
+        return _extract_summary(content)
+    return content
+
+
+def _post_from_parts(
+    url: str,
+    *,
+    content: str,
+    caption: str = "",
+    transcript: str = "",
+    slides: str = "",
+    tags: list[str] | None = None,
+) -> dict:
+    return {
+        "id": "",
+        "url": url,
+        "source": _source_from_url(url),
+        "caption": caption,
+        "transcript": transcript,
+        "slides": slides,
+        "content": content,
+        "creator": "",
+        "posted_at": None,
+        "view_count": None,
+        "tags": tags or [],
+        "fetched_at": int(time.time()),
+    }
+
+
+def _fetch_transcript_post(url: str, lang: str) -> dict:
     parts: list[str] = []
 
     caption = _get_caption(url)
@@ -297,6 +373,7 @@ def get_transcript(url: str, lang: str = "en") -> str:
         parts.append(f"[Caption]\n{caption}")
 
     ocr_text = ""
+    transcript = ""
     with tempfile.TemporaryDirectory() as tmp:
         transcript, is_carousel = _get_video_transcript(url, lang, tmp)
 
@@ -310,6 +387,7 @@ def get_transcript(url: str, lang: str = "en") -> str:
                 parts.append(f"[Slides]\n{ocr_text}")
 
     content = "\n\n".join(parts) or "[no content extracted]"
+    tags: list[str] = []
     if content != "[no content extracted]":
         tags = tagging.auto_tag(content)
         cache.cache_set(
@@ -322,29 +400,276 @@ def get_transcript(url: str, lang: str = "en") -> str:
             tags=tags,
         )
 
+    return cache.cache_get(url) or _post_from_parts(
+        url,
+        content=content,
+        caption=caption,
+        transcript=transcript,
+        slides=ocr_text,
+        tags=tags,
+    )
+
+
+def _get_post_for_mode(url: str, lang: str, mode: str) -> tuple[dict, bool, bool]:
+    _validate_mode(mode)
+    hit = cache.cache_get(url)
+    if hit:
+        return hit, True, False
+
+    if mode == "caption":
+        caption = _get_caption(url)
+        return _post_from_parts(
+            url,
+            content=f"[Caption]\n{caption}" if caption else "[no content extracted]",
+            caption=caption,
+        ), False, False
+
+    return _fetch_transcript_post(url, lang), False, True
+
+
+def _post_matches_query(post: dict, query: str) -> bool:
+    keywords = [word for word in query.lower().split() if word]
+    if not keywords:
+        return True
+    haystack = " ".join(
+        str(post.get(field) or "")
+        for field in ("content", "caption", "transcript", "slides", "creator")
+    ).lower()
+    return any(keyword in haystack for keyword in keywords)
+
+
+def _fts_candidate_urls(query: str, candidate_urls: list[str]) -> set[str]:
+    if not query.strip() or not candidate_urls:
+        return set()
+    try:
+        with cache.get_connection() as conn:
+            search.ensure_fts(conn)
+            placeholders = ",".join("?" for _ in candidate_urls)
+            rows = conn.execute(
+                f"""
+                SELECT f.url
+                FROM transcripts_fts AS f
+                WHERE transcripts_fts MATCH ?
+                  AND f.url IN ({placeholders})
+                """,
+                (query, *candidate_urls),
+            ).fetchall()
+    except Exception:
+        return set()
+    return {row["url"] for row in rows}
+
+
+def _filter_video_urls(urls: list[str], query: str) -> tuple[list[dict], dict[str, str]]:
+    captions: dict[str, str] = {}
+    if not query.strip():
+        return [{"url": url, "post": cache.cache_get(url)} for url in urls], captions
+
+    cached_candidates: list[dict] = []
+    uncached_urls: list[str] = []
+    matches: list[dict] = []
+
+    for video_url in urls:
+        post = cache.cache_get(video_url)
+        if post:
+            cached_candidates.append({"url": video_url, "post": post})
+            if _post_matches_query(post, query):
+                matches.append({"url": video_url, "post": post})
+        else:
+            uncached_urls.append(video_url)
+
+    if not matches:
+        fts_urls = _fts_candidate_urls(query, [item["url"] for item in cached_candidates])
+        matches.extend(item for item in cached_candidates if item["url"] in fts_urls)
+
+    for video_url in uncached_urls:
+        caption = _get_caption(video_url)
+        captions[video_url] = caption
+        if _post_matches_query({"caption": caption}, query):
+            matches.append(
+                {
+                    "url": video_url,
+                    "post": _post_from_parts(
+                        video_url,
+                        content=f"[Caption]\n{caption}" if caption else "[no content extracted]",
+                        caption=caption,
+                    ),
+                }
+            )
+
+    return matches, captions
+
+
+def _fields_need_full_fetch(fields: list[str], mode: str) -> bool:
+    if mode in {"full", "summary"} and "content" in fields:
+        return True
+    return bool(_FULL_TEXT_FIELDS.intersection(fields) - {"content"})
+
+
+def _build_batch_row(post: dict, fields: list[str], mode: str) -> dict:
+    row: dict = {}
+    for field in fields:
+        if field == "url":
+            row["url"] = post.get("url")
+        elif field == "content":
+            row["content"] = _content_for_mode(post, mode)
+        elif field == "posted":
+            row["posted"] = post.get("posted_at")
+        elif field == "views":
+            row["views"] = post.get("view_count")
+        elif field == "likes":
+            row["likes"] = post.get("likes")
+        else:
+            row[field] = post.get(field)
+    return row
+
+
+@mcp.tool()
+def get_transcript(
+    url: str,
+    lang: str = "en",
+    mode: str = "full",
+    include_cache_info: bool = False,
+) -> str | dict:
+    """Get all text content from a short-form video or image carousel URL.
+
+    Returns a structured string containing any combination of:
+    - [Caption]: the post caption written by the creator
+    - [Transcript]: speech-to-text from video audio (GPU-accelerated via Whisper)
+    - [Slides]: OCR text from image carousel slides
+
+    mode="full" returns complete content, mode="summary" returns the first
+    few sentences, and mode="caption" skips audio/OCR work.
+
+    Supports YouTube, YouTube Shorts, TikTok, Instagram Reels, and Instagram carousels.
+    """
+    post, cached, fetched = _get_post_for_mode(url, lang, mode)
+    content = _content_for_mode(post, mode)
+    if mode == "caption" and not content:
+        content = "[no content extracted]"
+    if include_cache_info:
+        return {
+            "content": content,
+            "cached": cached,
+            "fetched": fetched,
+            "cache_age_days": _cache_age_days(post) if cached else None,
+        }
     return content
 
 
 @mcp.tool()
-def get_transcripts_from_page(url: str, lang: str = "en") -> list:
+def get_transcripts_from_page(
+    url: str,
+    lang: str = "en",
+    fields: list[str] | None = None,
+    query: str = "",
+    mode: str = "full",
+    page: int = 1,
+    page_size: int = 5,
+) -> dict:
     """Get all text content from every post in an Instagram saved folder, profile, or playlist.
 
     Pass an Instagram saved collection URL, a profile/reels page, or any yt-dlp-supported
-    playlist URL. Returns a list of {url, content} dicts.
+    playlist URL. Returns paginated results with cache-aware fetch stats.
     """
+    _validate_mode(mode)
+    selected_fields = _normalize_fields(fields)
+    if page < 1:
+        raise ValueError("page must be >= 1")
+    if page_size < 1:
+        raise ValueError("page_size must be >= 1")
+
     urls = _list_videos_from_page(url)
     if not urls:
         raise RuntimeError("No videos found at that URL")
 
-    results = []
-    for video_url in urls:
-        try:
-            content = get_transcript(video_url, lang=lang)
-        except Exception as e:
-            content = f"[error: {e}]"
-        results.append({"url": video_url, "content": content})
+    filtered, caption_prefetch = _filter_video_urls(urls, query)
+    total = len(filtered)
+    start = (page - 1) * page_size
+    page_items = filtered[start:start + page_size]
+    needs_full_fetch = _fields_need_full_fetch(selected_fields, mode)
 
-    return results
+    results: list[dict] = []
+    cached_count = 0
+    fetched_count = 0
+
+    for item in page_items:
+        video_url = item["url"]
+        post = item.get("post")
+        cached = bool(cache.cache_get(video_url))
+        fetched = False
+        try:
+            if needs_full_fetch:
+                fetch_mode = (
+                    "full"
+                    if _FULL_TEXT_FIELDS.intersection(selected_fields) - {"content"}
+                    else mode
+                )
+                post, cached, fetched = _get_post_for_mode(video_url, lang, fetch_mode)
+            elif post is None:
+                hit = cache.cache_get(video_url)
+                if hit:
+                    post = hit
+                    cached = True
+                else:
+                    caption = caption_prefetch.get(video_url)
+                    if caption is None and ("caption" in selected_fields or mode == "caption"):
+                        caption = _get_caption(video_url)
+                    post = _post_from_parts(
+                        video_url,
+                        content=f"[Caption]\n{caption}" if caption else "[no content extracted]",
+                        caption=caption or "",
+                    )
+        except Exception as e:
+            post = _post_from_parts(video_url, content=f"[error: {e}]")
+
+        if cached:
+            cached_count += 1
+        if fetched:
+            fetched_count += 1
+        results.append(_build_batch_row(post, selected_fields, mode))
+
+    return {
+        "results": results,
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "total_unfiltered": len(urls),
+        "has_more": start + page_size < total,
+        "cached_count": cached_count,
+        "fetched_count": fetched_count,
+        "query": query,
+        "mode": mode,
+        "fields": selected_fields,
+    }
+
+
+def _is_collection_url(url: str) -> bool:
+    return (
+        ("instagram.com" in url and "/saved/" in url)
+        or "playlist" in url
+        or "list=" in url
+    )
+
+
+@mcp.tool()
+def check_cache(url: str) -> dict:
+    """Check cache status for a URL or collection without fetching transcripts."""
+    if _is_collection_url(url):
+        urls = _list_videos_from_page(url)
+        cached = sum(1 for video_url in urls if cache.cache_get(video_url))
+        uncached = len(urls) - cached
+        return {
+            "total": len(urls),
+            "cached": cached,
+            "uncached": uncached,
+            "estimated_fetch_time_seconds": uncached * 7,
+        }
+
+    hit = cache.cache_get(url)
+    return {
+        "cached": hit is not None,
+        "age_days": _cache_age_days(hit),
+    }
 
 
 @mcp.tool()

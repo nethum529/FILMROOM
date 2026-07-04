@@ -66,3 +66,4 @@ def test_search_cache_and_build_wiki_are_registered_mcp_tools(monkeypatch, tmp_p
     tools = server.mcp._tool_manager._tools
     assert "search_cache" in tools
     assert "build_wiki" in tools
+    assert "check_cache" in tools

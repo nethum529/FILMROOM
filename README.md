@@ -74,11 +74,37 @@ For saved collections:
 ```
 $ get_transcripts_from_page("https://www.instagram.com/user/saved/my-list/123456/")
 
-[
-  { "url": "https://instagram.com/p/ABC", "content": "[Caption]\n...\n\n[Transcript]\n..." },
-  { "url": "https://instagram.com/p/DEF", "content": "[Caption]\n...\n\n[Slides]\n..." },
-  ...
-]
+{
+  "results": [
+    { "url": "https://instagram.com/p/ABC", "content": "[Caption]\n...\n\n[Transcript]\n..." },
+    { "url": "https://instagram.com/p/DEF", "content": "[Caption]\n...\n\n[Slides]\n..." }
+  ],
+  "page": 1,
+  "page_size": 5,
+  "total": 30,
+  "has_more": true,
+  "cached_count": 2,
+  "fetched_count": 0
+}
+```
+
+For low-token collection scans:
+```
+$ get_transcripts_from_page(
+    "https://www.instagram.com/user/saved/my-list/123456/",
+    query="cold email",
+    mode="summary",
+    fields=["url", "content"],
+    page=1,
+    page_size=5,
+)
+```
+
+Check cache status before fetching:
+```
+$ check_cache("https://www.instagram.com/user/saved/my-list/123456/")
+
+{ "total": 30, "cached": 22, "uncached": 8, "estimated_fetch_time_seconds": 56 }
 ```
 
 ---

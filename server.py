@@ -22,6 +22,7 @@ if os.path.isdir(_CUDA_COMPAT) and "__REEL_WATCHER_RESTARTED" not in os.environ:
 
 import glob
 import io
+import re
 import shutil
 import subprocess
 import tempfile
@@ -151,6 +152,103 @@ def _get_caption(url: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Series continuation
+# ---------------------------------------------------------------------------
+
+_SERIES_PATTERNS = [
+    r"\bpart\s*(?:2|two)\b",
+    r"\bpart\s*(?:1|one)\s*(?:of|/)\s*\d+\b",
+    r"part\s*2\s*(?:is\s*)?(?:in\s*(?:my\s*)?)?(?:bio|comments?|link)",
+    r"(?:full\s*video|more)\s*(?:on|at)\s*(?:youtube|tiktok)",
+    r"(?:next\s*part|continue[ds]?)\s*(?:at|on|in)",
+    r"link\s*in\s*(?:bio|comments?)",
+]
+_URL_PATTERN = re.compile(r"(?:https?://|www\.)[^\s<>\"]+", re.IGNORECASE)
+_TRAILING_URL_PUNCTUATION = ".,;:!?)]]}'\""
+_SERIES_LINK_PATTERNS = [
+    r"\bpart\s*(?:2|two|3|three|4|four|5|five)\s*(?:is\s*)?(?::|-|at|on|here|link)",
+    r"(?:next\s*part\s*(?:on|at|:|-)?|continue[ds]?\s*(?:at|on|in|:|-))",
+    r"full\s*video\s*(?:on|at|:|-)?\s*(?:youtube|tiktok)?",
+    r"more\s*(?:on|at)\s*(?:youtube|tiktok)",
+]
+
+
+def _detect_series_continuation(transcript: str, caption: str) -> str | None:
+    """Return the matching series hint pattern if the post references a continuation."""
+    text = f"{transcript} {caption}".lower()
+    for pattern in _SERIES_PATTERNS:
+        if re.search(pattern, text):
+            return pattern
+    return None
+
+
+def _extract_series_urls(text: str) -> list[str]:
+    urls: list[str] = []
+    seen: set[str] = set()
+    for match in _URL_PATTERN.finditer(text):
+        url = _normalize_url(match.group(0))
+        if url not in seen:
+            seen.add(url)
+            urls.append(url)
+    return urls
+
+
+def _normalize_url(url: str) -> str:
+    normalized = url.rstrip(_TRAILING_URL_PUNCTUATION)
+    if normalized.startswith("www."):
+        normalized = "https://" + normalized
+    return normalized
+
+
+def _series_section(transcript: str, caption: str) -> str | None:
+    if not _detect_series_continuation(transcript, caption):
+        return None
+
+    urls = _series_followup_urls(transcript, caption)
+    if urls:
+        return "Creator mentions a continuation. Found linked continuation: " + urls[0]
+    return "Creator mentions a continuation. Check their bio link or pinned comment for Part 2."
+
+
+def _series_followup_urls(transcript: str, caption: str) -> list[str]:
+    text = f"{caption}\n{transcript}"
+    urls: list[str] = []
+    seen: set[str] = set()
+    for match in _URL_PATTERN.finditer(text):
+        prefix = text[:match.start()]
+        context_start = max(
+            prefix.rfind("."),
+            prefix.rfind("!"),
+            prefix.rfind("?"),
+            prefix.rfind("\n"),
+        ) + 1
+        context = prefix[context_start:].lower()
+        if not any(re.search(pattern, context) for pattern in _SERIES_LINK_PATTERNS):
+            continue
+
+        url = _normalize_url(match.group(0))
+        if url not in seen:
+            seen.add(url)
+            urls.append(url)
+    return urls
+
+
+def _with_series_section(post: dict) -> dict:
+    content = post["content"]
+    if "[Series]" in content:
+        return post
+
+    series = _series_section(post.get("transcript") or "", post.get("caption") or "")
+    if not series:
+        return post
+
+    return {
+        **post,
+        "content": f"{content}\n\n[Series]\n{series}",
+    }
+
+
+# ---------------------------------------------------------------------------
 # Video transcript
 # ---------------------------------------------------------------------------
 
@@ -276,19 +374,30 @@ def _source_from_url(url: str) -> str:
 
 
 @mcp.tool()
-def get_transcript(url: str, lang: str = "en") -> str:
+def get_transcript(url: str, lang: str = "en", include_series: bool = False, max_series_parts: int = 3) -> str:
     """Get all text content from a short-form video or image carousel URL.
 
     Returns a structured string containing any combination of:
     - [Caption]: the post caption written by the creator
     - [Transcript]: speech-to-text from video audio (GPU-accelerated via Whisper)
     - [Slides]: OCR text from image carousel slides
+    - [Series]: continuation hints from captions or transcripts
 
     Supports YouTube, YouTube Shorts, TikTok, Instagram Reels, and Instagram carousels.
     """
+    post = _get_transcript_post(url, lang)
+    content = post["content"]
+
+    if include_series:
+        content = _with_linked_series_parts(content, post, lang, max_series_parts)
+
+    return content
+
+
+def _get_transcript_post(url: str, lang: str = "en") -> dict:
     hit = cache.cache_get(url)
     if hit:
-        return hit["content"]
+        return _with_series_section(hit)
 
     parts: list[str] = []
 
@@ -309,6 +418,10 @@ def get_transcript(url: str, lang: str = "en") -> str:
             if ocr_text:
                 parts.append(f"[Slides]\n{ocr_text}")
 
+    series = _series_section(transcript, caption)
+    if series:
+        parts.append(f"[Series]\n{series}")
+
     content = "\n\n".join(parts) or "[no content extracted]"
     if content != "[no content extracted]":
         tags = tagging.auto_tag(content)
@@ -322,7 +435,38 @@ def get_transcript(url: str, lang: str = "en") -> str:
             tags=tags,
         )
 
-    return content
+    return {
+        "url": url,
+        "content": content,
+        "caption": caption,
+        "transcript": transcript,
+        "slides": ocr_text,
+    }
+
+
+def _with_linked_series_parts(content: str, post: dict, lang: str, max_series_parts: int) -> str:
+    if max_series_parts < 2:
+        return content
+
+    parts = [content]
+    seen = {post["url"]}
+    current = post
+
+    for part_number in range(2, max_series_parts + 1):
+        next_urls = _series_followup_urls(
+            current.get("transcript") or "",
+            current.get("caption") or "",
+        )
+        next_url = next((candidate for candidate in next_urls if candidate not in seen), None)
+        if not next_url:
+            break
+
+        seen.add(next_url)
+        next_post = _get_transcript_post(next_url, lang)
+        parts.append(f"[Series Part {part_number}]\nSource: {next_url}\n\n{next_post['content']}")
+        current = next_post
+
+    return "\n\n".join(parts)
 
 
 @mcp.tool()

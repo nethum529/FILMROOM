@@ -22,6 +22,7 @@ if os.path.isdir(_CUDA_COMPAT) and "__REEL_WATCHER_RESTARTED" not in os.environ:
 
 import glob
 import io
+import re
 import shutil
 import subprocess
 import tempfile
@@ -40,6 +41,10 @@ mcp = FastMCP("reel-watcher")
 _DEVICE = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
 _COMPUTE_TYPE = "float16" if _DEVICE == "cuda" else "int8"
 _WHISPER_MODEL = "small" if _DEVICE == "cuda" else "base"
+
+
+class SessionCookieError(RuntimeError):
+    """Raised when Instagram browser cookies no longer represent a logged-in session."""
 
 
 # ---------------------------------------------------------------------------
@@ -86,15 +91,129 @@ def _find_firefox_cookies() -> str:
     )
 
 
-def _instagram_cookies() -> list[dict]:
-    """Load Instagram cookies from the user's Firefox profile."""
-    import browser_cookie3
-    cookie_file = _find_firefox_cookies()
-    raw = list(browser_cookie3.firefox(cookie_file=cookie_file, domain_name="instagram.com"))
+def _parse_ytdlp_browser_spec(spec: str) -> tuple[str, str | None, str | None, str | None] | None:
+    match = re.fullmatch(
+        r"""(?x)
+            (?P<name>[^+:]+)
+            (?:\s*\+\s*(?P<keyring>[^:]+))?
+            (?:\s*:\s*(?!:)(?P<profile>.+?))?
+            (?:\s*::\s*(?P<container>.+))?
+        """,
+        spec,
+    )
+    if not match:
+        return None
+
+    browser, keyring, profile, container = match.group("name", "keyring", "profile", "container")
+    return browser.lower(), profile, keyring.upper() if keyring else None, container
+
+
+def _instagram_cookies(
+    browser_spec: str | tuple[str, str | None, str | None, str | None] = "firefox",
+) -> list[dict]:
+    """Load Instagram cookies using the same browser extraction path as yt-dlp."""
+    from yt_dlp.cookies import extract_cookies_from_browser
+
+    if isinstance(browser_spec, str):
+        parsed = _parse_ytdlp_browser_spec(browser_spec)
+        if parsed is None:
+            return []
+    else:
+        parsed = browser_spec
+
+    browser, profile, keyring, container = parsed
+    raw = extract_cookies_from_browser(
+        browser,
+        profile,
+        keyring=keyring,
+        container=container,
+    )
+
     return [
-        {"name": c.name, "value": c.value, "domain": ".instagram.com", "path": "/"}
+        {"name": c.name, "value": c.value, "domain": c.domain, "path": c.path}
         for c in raw
+        if "instagram.com" in c.domain
     ]
+
+
+def _yt_dlp_auth_failure(stderr: str) -> bool:
+    text = (stderr or "").lower()
+    strong_phrases = [
+        "login required",
+        "log in to",
+        "login to",
+        "sign in to",
+        "you need to log in",
+        "you need to login",
+        "this content isn't available right now",
+        "checkpoint required",
+        "please wait a few minutes before you try again",
+        "rate-limit reached",
+        "rate limit reached",
+        "http error 401",
+        "http error 403",
+        "forbidden",
+        "unauthorized",
+    ]
+    return any(phrase in text for phrase in strong_phrases)
+
+
+def _yt_dlp_uses_instagram(args: list[str]) -> bool:
+    return any("instagram.com" in arg.lower() for arg in args)
+
+
+def _yt_dlp_cookie_browser(args: list[str]) -> tuple[str, str | None, str | None, str | None] | None:
+    for i, arg in enumerate(args):
+        if arg == "--cookies-from-browser" and i + 1 < len(args):
+            return _parse_ytdlp_browser_spec(args[i + 1])
+        if arg.startswith("--cookies-from-browser="):
+            return _parse_ytdlp_browser_spec(arg.split("=", 1)[1])
+    return None
+
+
+def _instagram_session_active(
+    browser_spec: tuple[str, str | None, str | None, str | None] | None,
+) -> bool:
+    if not browser_spec:
+        return False
+
+    cookies = _instagram_cookies(browser_spec)
+    session = _requests.Session()
+    for cookie in cookies:
+        session.cookies.set(
+            cookie["name"],
+            cookie["value"],
+            domain=cookie.get("domain", ".instagram.com"),
+            path=cookie.get("path", "/"),
+        )
+
+    resp = session.get(
+        "https://www.instagram.com/accounts/edit/",
+        headers={"User-Agent": "Mozilla/5.0"},
+        timeout=10,
+        allow_redirects=True,
+    )
+    if resp.status_code in {401, 403}:
+        return False
+    return "/accounts/login" not in resp.url
+
+
+def _run_ytdlp(args: list[str]) -> subprocess.CompletedProcess:
+    result = subprocess.run(args, capture_output=True, text=True)
+    if result.returncode == 0:
+        return result
+    if not _yt_dlp_auth_failure(result.stderr):
+        return result
+    if not _yt_dlp_uses_instagram(args):
+        return result
+
+    if not _instagram_session_active(_yt_dlp_cookie_browser(args)):
+        raise SessionCookieError(
+            "Instagram session cookies are expired or rejected. "
+            "Log in to Instagram in your browser again, then retry."
+        )
+
+    return subprocess.run(args, capture_output=True, text=True)
 
 
 # ---------------------------------------------------------------------------
@@ -143,9 +262,8 @@ def _clean_srt(content: str) -> str:
 # ---------------------------------------------------------------------------
 
 def _get_caption(url: str) -> str:
-    result = subprocess.run(
+    result = _run_ytdlp(
         _ytdlp("--print", "description", url),
-        capture_output=True, text=True,
     )
     return result.stdout.strip() if result.returncode == 0 else ""
 
@@ -159,13 +277,12 @@ def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
     is_image_carousel=True means yt-dlp found no video — caller should try OCR."""
     out_template = os.path.join(tmp, "%(id)s.%(ext)s")
 
-    subprocess.run(
+    _run_ytdlp(
         _ytdlp(
             "--write-auto-sub", "--sub-lang", lang,
             "--skip-download", "--convert-subs", "srt",
             "--output", out_template, url,
         ),
-        capture_output=True, text=True,
     )
 
     srt_files = glob.glob(os.path.join(tmp, "*.srt"))
@@ -173,9 +290,8 @@ def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
         return _clean_srt(open(srt_files[0]).read()), False
 
     audio_template = os.path.join(tmp, "audio.%(ext)s")
-    result = subprocess.run(
+    result = _run_ytdlp(
         _ytdlp("-x", "--audio-format", "mp3", "--output", audio_template, url),
-        capture_output=True, text=True,
     )
 
     if result.returncode != 0:
@@ -252,9 +368,8 @@ def _list_instagram_collection(url: str) -> list[str]:
 def _list_videos_from_page(url: str) -> list[str]:
     if "instagram.com" in url and "/saved/" in url:
         return _list_instagram_collection(url)
-    result = subprocess.run(
+    result = _run_ytdlp(
         _ytdlp("--flat-playlist", "--print", "webpage_url", url),
-        capture_output=True, text=True,
     )
     if result.returncode != 0:
         raise RuntimeError(f"Failed to list videos: {result.stderr[:400]}")

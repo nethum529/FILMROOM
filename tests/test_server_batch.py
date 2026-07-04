@@ -1,4 +1,5 @@
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -45,12 +46,182 @@ def test_batch_paginates_before_fetching_transcripts(monkeypatch, temp_cache):
     )
 
     assert [row["url"] for row in response["results"]] == urls[3:6]
-    assert fetched == urls[3:6]
+    assert sorted(fetched) == sorted(urls[3:6])
     assert response["page"] == 2
     assert response["page_size"] == 3
     assert response["total"] == 7
     assert response["has_more"] is True
     assert response["fetched_count"] == 3
+
+
+def test_batch_fetches_page_items_concurrently_with_bounded_workers(
+    monkeypatch,
+    temp_cache,
+):
+    urls = [f"https://example.com/video-{index}" for index in range(6)]
+    lock = threading.Lock()
+    two_started = threading.Event()
+    active = 0
+    max_seen = 0
+
+    monkeypatch.setattr(server, "_list_videos_from_page", lambda url: urls)
+
+    def fake_get_post(url, lang, mode):
+        nonlocal active, max_seen
+        with lock:
+            active += 1
+            max_seen = max(max_seen, active)
+            if active == 2:
+                two_started.set()
+
+        if not two_started.wait(timeout=1):
+            raise AssertionError("batch did not process more than one item at a time")
+
+        time.sleep(0.01)
+        with lock:
+            active -= 1
+
+        return {
+            "url": url,
+            "content": f"content for {url}",
+            "caption": "",
+            "transcript": "",
+            "slides": "",
+            "creator": "",
+            "posted_at": None,
+            "view_count": None,
+            "tags": [],
+            "fetched_at": int(time.time()),
+        }, False, True
+
+    monkeypatch.setattr(server, "_get_post_for_mode", fake_get_post)
+
+    response = server.get_transcripts_from_page(
+        "https://example.com/playlist",
+        page_size=6,
+        max_workers=2,
+    )
+
+    assert [row["url"] for row in response["results"]] == urls
+    assert response["fetched_count"] == 6
+    assert max_seen == 2
+
+
+def test_batch_caps_configured_workers_at_safe_default(monkeypatch, temp_cache):
+    urls = [f"https://example.com/video-{index}" for index in range(8)]
+    lock = threading.Lock()
+    active = 0
+    max_seen = 0
+
+    monkeypatch.setattr(server, "_list_videos_from_page", lambda url: urls)
+
+    def fake_get_post(url, lang, mode):
+        nonlocal active, max_seen
+        with lock:
+            active += 1
+            max_seen = max(max_seen, active)
+        time.sleep(0.02)
+        with lock:
+            active -= 1
+        return {
+            "url": url,
+            "content": f"content for {url}",
+            "caption": "",
+            "transcript": "",
+            "slides": "",
+            "creator": "",
+            "posted_at": None,
+            "view_count": None,
+            "tags": [],
+            "fetched_at": int(time.time()),
+        }, False, True
+
+    monkeypatch.setattr(server, "_get_post_for_mode", fake_get_post)
+
+    response = server.get_transcripts_from_page(
+        "https://example.com/playlist",
+        page_size=8,
+        max_workers=99,
+    )
+
+    assert max_seen <= 4
+
+
+def test_batch_keeps_original_order_when_workers_finish_out_of_order(
+    monkeypatch,
+    temp_cache,
+):
+    urls = [f"https://example.com/video-{index}" for index in range(4)]
+    delays = {
+        urls[0]: 0.04,
+        urls[1]: 0.01,
+        urls[2]: 0.03,
+        urls[3]: 0.0,
+    }
+
+    monkeypatch.setattr(server, "_list_videos_from_page", lambda url: urls)
+
+    def fake_get_post(url, lang, mode):
+        time.sleep(delays[url])
+        return {
+            "url": url,
+            "content": f"content for {url}",
+            "caption": "",
+            "transcript": "",
+            "slides": "",
+            "creator": "",
+            "posted_at": None,
+            "view_count": None,
+            "tags": [],
+            "fetched_at": int(time.time()),
+        }, False, True
+
+    monkeypatch.setattr(server, "_get_post_for_mode", fake_get_post)
+
+    response = server.get_transcripts_from_page(
+        "https://example.com/playlist",
+        page_size=4,
+        max_workers=4,
+    )
+
+    assert [row["url"] for row in response["results"]] == urls
+    assert [row["content"] for row in response["results"]] == [
+        f"content for {url}" for url in urls
+    ]
+
+
+def test_batch_returns_error_row_for_failed_worker(monkeypatch, temp_cache):
+    urls = ["https://example.com/ok", "https://example.com/fail"]
+    monkeypatch.setattr(server, "_list_videos_from_page", lambda url: urls)
+
+    def fake_get_post(url, lang, mode):
+        if url.endswith("/fail"):
+            raise RuntimeError("download failed")
+        return {
+            "url": url,
+            "content": "ok content",
+            "caption": "",
+            "transcript": "",
+            "slides": "",
+            "creator": "",
+            "posted_at": None,
+            "view_count": None,
+            "tags": [],
+            "fetched_at": int(time.time()),
+        }, False, True
+
+    monkeypatch.setattr(server, "_get_post_for_mode", fake_get_post)
+
+    response = server.get_transcripts_from_page(
+        "https://example.com/playlist",
+        page_size=2,
+        max_workers=2,
+    )
+
+    assert response["results"] == [
+        {"url": urls[0], "content": "ok content"},
+        {"url": urls[1], "content": "[error: download failed]"},
+    ]
 
 
 def test_batch_returns_empty_page_without_fetching_when_query_has_no_matches(
@@ -264,6 +435,7 @@ def test_get_transcript_can_return_cache_info_without_breaking_default(
     [
         ({"page": 0}, "page must be >= 1"),
         ({"page_size": 0}, "page_size must be >= 1"),
+        ({"max_workers": 0}, "max_workers must be >= 1"),
         ({"mode": "tiny"}, "mode must be one of"),
         ({"fields": ["url", "bad"]}, "unknown fields"),
     ],

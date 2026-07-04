@@ -26,7 +26,9 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import ctranslate2
 import requests as _requests
@@ -42,6 +44,8 @@ mcp = FastMCP("reel-watcher")
 _DEVICE = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
 _COMPUTE_TYPE = "float16" if _DEVICE == "cuda" else "int8"
 _WHISPER_MODEL = "small" if _DEVICE == "cuda" else "base"
+_MAX_BATCH_WORKERS = 4
+_WHISPER_LOCK = threading.Lock()
 
 
 # ---------------------------------------------------------------------------
@@ -187,9 +191,10 @@ def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
     if not audio_files:
         return "", False
 
-    from faster_whisper import WhisperModel
-    model = WhisperModel(_WHISPER_MODEL, device=_DEVICE, compute_type=_COMPUTE_TYPE)
-    segments, _ = model.transcribe(audio_files[0], language=lang)
+    with _WHISPER_LOCK:
+        from faster_whisper import WhisperModel
+        model = WhisperModel(_WHISPER_MODEL, device=_DEVICE, compute_type=_COMPUTE_TYPE)
+        segments, _ = model.transcribe(audio_files[0], language=lang)
     return " ".join(s.text.strip() for s in segments), False
 
 
@@ -523,6 +528,53 @@ def _build_batch_row(post: dict, fields: list[str], mode: str) -> dict:
     return row
 
 
+def _bounded_worker_count(max_workers: int, item_count: int) -> int:
+    if max_workers < 1:
+        raise ValueError("max_workers must be >= 1")
+    return min(max_workers, _MAX_BATCH_WORKERS, item_count)
+
+
+def _fetch_batch_item(
+    item: dict,
+    *,
+    selected_fields: list[str],
+    mode: str,
+    lang: str,
+    needs_full_fetch: bool,
+    caption_prefetch: dict[str, str],
+) -> tuple[dict, bool, bool]:
+    video_url = item["url"]
+    post = item.get("post")
+    cached = bool(cache.cache_get(video_url))
+    fetched = False
+    try:
+        if needs_full_fetch:
+            fetch_mode = (
+                "full"
+                if _FULL_TEXT_FIELDS.intersection(selected_fields) - {"content"}
+                else mode
+            )
+            post, cached, fetched = _get_post_for_mode(video_url, lang, fetch_mode)
+        elif post is None:
+            hit = cache.cache_get(video_url)
+            if hit:
+                post = hit
+                cached = True
+            else:
+                caption = caption_prefetch.get(video_url)
+                if caption is None and ("caption" in selected_fields or mode == "caption"):
+                    caption = _get_caption(video_url)
+                post = _post_from_parts(
+                    video_url,
+                    content=f"[Caption]\n{caption}" if caption else "[no content extracted]",
+                    caption=caption or "",
+                )
+    except Exception as e:
+        post = _post_from_parts(video_url, content=f"[error: {e}]")
+
+    return _build_batch_row(post, selected_fields, mode), cached, fetched
+
+
 @mcp.tool()
 def get_transcript(
     url: str,
@@ -565,11 +617,13 @@ def get_transcripts_from_page(
     mode: str = "full",
     page: int = 1,
     page_size: int = 5,
+    max_workers: int = _MAX_BATCH_WORKERS,
 ) -> dict:
     """Get all text content from every post in an Instagram saved folder, profile, or playlist.
 
     Pass an Instagram saved collection URL, a profile/reels page, or any yt-dlp-supported
     playlist URL. Returns paginated results with cache-aware fetch stats.
+    max_workers bounds concurrent item fetches and is capped at 4.
     """
     _validate_mode(mode)
     selected_fields = _normalize_fields(fields)
@@ -577,6 +631,8 @@ def get_transcripts_from_page(
         raise ValueError("page must be >= 1")
     if page_size < 1:
         raise ValueError("page_size must be >= 1")
+    if max_workers < 1:
+        raise ValueError("max_workers must be >= 1")
 
     urls = _list_videos_from_page(url)
     if not urls:
@@ -586,47 +642,37 @@ def get_transcripts_from_page(
     total = len(filtered)
     start = (page - 1) * page_size
     page_items = filtered[start:start + page_size]
+    worker_count = _bounded_worker_count(max_workers, len(page_items))
     needs_full_fetch = _fields_need_full_fetch(selected_fields, mode)
 
     results: list[dict] = []
     cached_count = 0
     fetched_count = 0
 
-    for item in page_items:
-        video_url = item["url"]
-        post = item.get("post")
-        cached = bool(cache.cache_get(video_url))
-        fetched = False
-        try:
-            if needs_full_fetch:
-                fetch_mode = (
-                    "full"
-                    if _FULL_TEXT_FIELDS.intersection(selected_fields) - {"content"}
-                    else mode
-                )
-                post, cached, fetched = _get_post_for_mode(video_url, lang, fetch_mode)
-            elif post is None:
-                hit = cache.cache_get(video_url)
-                if hit:
-                    post = hit
-                    cached = True
-                else:
-                    caption = caption_prefetch.get(video_url)
-                    if caption is None and ("caption" in selected_fields or mode == "caption"):
-                        caption = _get_caption(video_url)
-                    post = _post_from_parts(
-                        video_url,
-                        content=f"[Caption]\n{caption}" if caption else "[no content extracted]",
-                        caption=caption or "",
-                    )
-        except Exception as e:
-            post = _post_from_parts(video_url, content=f"[error: {e}]")
+    if page_items:
+        ordered: list[tuple[dict, bool, bool] | None] = [None] * len(page_items)
+        with ThreadPoolExecutor(max_workers=worker_count) as pool:
+            futures = {
+                pool.submit(
+                    _fetch_batch_item,
+                    item,
+                    selected_fields=selected_fields,
+                    mode=mode,
+                    lang=lang,
+                    needs_full_fetch=needs_full_fetch,
+                    caption_prefetch=caption_prefetch,
+                ): index
+                for index, item in enumerate(page_items)
+            }
+            for future in as_completed(futures):
+                ordered[futures[future]] = future.result()
 
-        if cached:
-            cached_count += 1
-        if fetched:
-            fetched_count += 1
-        results.append(_build_batch_row(post, selected_fields, mode))
+        for row, cached, fetched in ordered:
+            if cached:
+                cached_count += 1
+            if fetched:
+                fetched_count += 1
+            results.append(row)
 
     return {
         "results": results,

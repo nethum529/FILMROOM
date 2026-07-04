@@ -97,6 +97,7 @@ $ get_transcripts_from_page(
     fields=["url", "content"],
     page=1,
     page_size=5,
+    max_workers=4,
 )
 ```
 
@@ -217,4 +218,4 @@ The server detects this directory on startup and re-execs itself with the correc
 - **Music / silent videos** — Whisper returns garbage or nothing. Nothing to be done.
 - **Carousel OCR** — tesseract handles clean text slides fine, struggles with dark backgrounds and decorative fonts. Good enough for info-content, not for design posts.
 - **Private TikTok** — needs `--cookies-from-browser` support; public TikTok works without auth.
-- **Instagram rate limits** — hammering a large collection fast can get your session flagged. The sequential processing helps here.
+- **Instagram rate limits** — hammering a large collection fast can get your session flagged. Batch transcription is capped at 4 workers by default.

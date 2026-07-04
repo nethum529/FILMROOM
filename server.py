@@ -22,6 +22,7 @@ if os.path.isdir(_CUDA_COMPAT) and "__REEL_WATCHER_RESTARTED" not in os.environ:
 
 import glob
 import io
+import logging
 import shutil
 import subprocess
 import tempfile
@@ -37,6 +38,7 @@ import wiki_export
 
 mcp = FastMCP("reel-watcher")
 
+_LOGGER = logging.getLogger(__name__)
 _DEVICE = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
 _COMPUTE_TYPE = "float16" if _DEVICE == "cuda" else "int8"
 _WHISPER_MODEL = "small" if _DEVICE == "cuda" else "base"
@@ -233,32 +235,131 @@ def _ocr_images(image_urls: list[str]) -> str:
 # Instagram saved collection listing
 # ---------------------------------------------------------------------------
 
-def _list_instagram_collection(url: str) -> list[str]:
-    from scrapling.fetchers import DynamicFetcher
-    cookies = _instagram_cookies()
-    page = DynamicFetcher.fetch(url, headless=True, network_idle=True, cookies=cookies, timeout=20000)
-    links = page.css('a[href*="/p/"]::attr(href)').getall()
-    links += page.css('a[href*="/reel/"]::attr(href)').getall()
+_INSTAGRAM_LINK_SELECTORS = (
+    'a[href*="/p/"]::attr(href)',
+    'a[href*="/reel/"]::attr(href)',
+)
+_INSTAGRAM_BROWSER_LINK_SELECTOR = 'a[href*="/p/"], a[href*="/reel/"]'
+
+
+def _normalize_instagram_link(link: str) -> str:
+    return "https://www.instagram.com" + link if link.startswith("/") else link
+
+
+def _instagram_response_links(page) -> list[str]:
+    links: list[str] = []
+    for selector in _INSTAGRAM_LINK_SELECTORS:
+        links += page.css(selector).getall()
+    return links
+
+
+def _instagram_browser_links(page) -> list[str]:
+    return page.locator(_INSTAGRAM_BROWSER_LINK_SELECTOR).evaluate_all(
+        """
+        (anchors) => anchors
+            .map((anchor) => anchor.getAttribute("href"))
+            .filter(Boolean)
+        """
+    )
+
+
+def _wait_for_scroll_content(page) -> None:
+    try:
+        page.wait_for_load_state("networkidle", timeout=5000)
+    except Exception as exc:
+        if exc.__class__.__name__ != "TimeoutError":
+            raise
+        if hasattr(page, "wait_for_timeout"):
+            page.wait_for_timeout(1000)
+
+
+def _scroll_instagram_collection_page(page, max_posts: int | None) -> list[str]:
+    if max_posts == 0:
+        return []
+
     seen: set[str] = set()
     result: list[str] = []
-    for link in links:
-        full = "https://www.instagram.com" + link if link.startswith("/") else link
-        if full not in seen:
-            seen.add(full)
-            result.append(full)
+    while True:
+        previous_count = len(result)
+        for link in _instagram_browser_links(page):
+            full = _normalize_instagram_link(link)
+            if full not in seen:
+                seen.add(full)
+                result.append(full)
+                if max_posts is not None and len(result) >= max_posts:
+                    break
+
+        if max_posts is not None and len(result) >= max_posts:
+            break
+        if len(result) == previous_count:
+            break
+
+        page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+        _wait_for_scroll_content(page)
+
     return result
 
 
-def _list_videos_from_page(url: str) -> list[str]:
+def _unique_instagram_links(links: list[str], max_posts: int | None = None) -> list[str]:
+    if max_posts == 0:
+        return []
+
+    seen: set[str] = set()
+    result: list[str] = []
+    for link in links:
+        full = _normalize_instagram_link(link)
+        if full not in seen:
+            seen.add(full)
+            result.append(full)
+            if max_posts is not None and len(result) >= max_posts:
+                break
+    return result
+
+
+def _validate_max_posts(max_posts: int | None) -> None:
+    if max_posts is not None and max_posts < 0:
+        raise ValueError("max_posts must be greater than or equal to 0")
+
+
+def _list_instagram_collection(url: str, max_posts: int | None = None) -> list[str]:
+    from scrapling.fetchers import DynamicSession
+
+    _validate_max_posts(max_posts)
+    cookies = _instagram_cookies()
+    scrolled_links: list[str] = []
+
+    def scroll_page(browser_page) -> None:
+        nonlocal scrolled_links
+        scrolled_links = _scroll_instagram_collection_page(browser_page, max_posts)
+
+    with DynamicSession(
+        headless=True,
+        network_idle=True,
+        cookies=cookies,
+        timeout=20000,
+    ) as session:
+        page = session.fetch(url, page_action=scroll_page)
+
+    result = _unique_instagram_links(
+        scrolled_links + _instagram_response_links(page),
+        max_posts,
+    )
+    _LOGGER.info("Found %d Instagram posts in collection %s", len(result), url)
+    return result
+
+
+def _list_videos_from_page(url: str, max_posts: int | None = None) -> list[str]:
+    _validate_max_posts(max_posts)
     if "instagram.com" in url and "/saved/" in url:
-        return _list_instagram_collection(url)
+        return _list_instagram_collection(url, max_posts=max_posts)
     result = subprocess.run(
         _ytdlp("--flat-playlist", "--print", "webpage_url", url),
         capture_output=True, text=True,
     )
     if result.returncode != 0:
         raise RuntimeError(f"Failed to list videos: {result.stderr[:400]}")
-    return [u.strip() for u in result.stdout.strip().splitlines() if u.strip()]
+    urls = [u.strip() for u in result.stdout.strip().splitlines() if u.strip()]
+    return urls if max_posts is None else urls[:max_posts]
 
 
 # ---------------------------------------------------------------------------
@@ -326,13 +427,18 @@ def get_transcript(url: str, lang: str = "en") -> str:
 
 
 @mcp.tool()
-def get_transcripts_from_page(url: str, lang: str = "en") -> list:
+def get_transcripts_from_page(
+    url: str,
+    lang: str = "en",
+    max_posts: int | None = None,
+) -> list:
     """Get all text content from every post in an Instagram saved folder, profile, or playlist.
 
     Pass an Instagram saved collection URL, a profile/reels page, or any yt-dlp-supported
     playlist URL. Returns a list of {url, content} dicts.
+    Use max_posts to cap large collections or playlists.
     """
-    urls = _list_videos_from_page(url)
+    urls = _list_videos_from_page(url, max_posts=max_posts)
     if not urls:
         raise RuntimeError("No videos found at that URL")
 

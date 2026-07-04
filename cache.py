@@ -29,12 +29,26 @@ def get_connection() -> sqlite3.Connection:
             creator TEXT,
             posted_at TEXT,
             view_count INTEGER,
+            like_count INTEGER,
+            duration_seconds INTEGER,
+            canonical_url TEXT,
             tags TEXT,
             fetched_at INTEGER NOT NULL,
             ttl_days INTEGER DEFAULT 30
         )
         """
     )
+    existing_columns = {
+        row["name"]
+        for row in conn.execute("PRAGMA table_info(transcripts)").fetchall()
+    }
+    for name, sql_type in {
+        "like_count": "INTEGER",
+        "duration_seconds": "INTEGER",
+        "canonical_url": "TEXT",
+    }.items():
+        if name not in existing_columns:
+            conn.execute(f"ALTER TABLE transcripts ADD COLUMN {name} {sql_type}")
     conn.commit()
     return conn
 
@@ -53,6 +67,9 @@ def _row_to_post(row: sqlite3.Row) -> dict:
         "creator": post["creator"],
         "posted_at": post["posted_at"],
         "view_count": post["view_count"],
+        "like_count": post["like_count"],
+        "duration_seconds": post["duration_seconds"],
+        "canonical_url": post["canonical_url"],
         "tags": post["tags"],
         "fetched_at": post["fetched_at"],
     }
@@ -86,6 +103,9 @@ def cache_set(
     creator="",
     posted_at=None,
     view_count=None,
+    like_count=None,
+    duration_seconds=None,
+    canonical_url=None,
     tags=None,
     ttl_days=30,
 ) -> None:
@@ -95,8 +115,9 @@ def cache_set(
             """
             INSERT INTO transcripts (
                 url, id, source, caption, transcript, slides, content, creator,
-                posted_at, view_count, tags, fetched_at, ttl_days
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                posted_at, view_count, like_count, duration_seconds, canonical_url,
+                tags, fetched_at, ttl_days
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(url) DO UPDATE SET
                 id = excluded.id,
                 source = excluded.source,
@@ -107,6 +128,9 @@ def cache_set(
                 creator = excluded.creator,
                 posted_at = excluded.posted_at,
                 view_count = excluded.view_count,
+                like_count = excluded.like_count,
+                duration_seconds = excluded.duration_seconds,
+                canonical_url = excluded.canonical_url,
                 tags = excluded.tags,
                 fetched_at = excluded.fetched_at,
                 ttl_days = excluded.ttl_days
@@ -122,6 +146,9 @@ def cache_set(
                 creator,
                 posted_at,
                 view_count,
+                like_count,
+                duration_seconds,
+                canonical_url,
                 json.dumps(tags or []),
                 fetched_at,
                 ttl_days,

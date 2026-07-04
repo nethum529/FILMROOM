@@ -31,6 +31,9 @@ def test_cache_set_then_get_returns_post_dict(temp_cache):
         creator="creator",
         posted_at="2026-06-27",
         view_count=123,
+        like_count=45,
+        duration_seconds=67,
+        canonical_url="https://example.com/canonical",
         tags=["alpha"],
     )
 
@@ -46,6 +49,9 @@ def test_cache_set_then_get_returns_post_dict(temp_cache):
     assert post["creator"] == "creator"
     assert post["posted_at"] == "2026-06-27"
     assert post["view_count"] == 123
+    assert post["like_count"] == 45
+    assert post["duration_seconds"] == 67
+    assert post["canonical_url"] == "https://example.com/canonical"
     assert isinstance(post["fetched_at"], int)
 
 
@@ -111,3 +117,34 @@ def test_cache_get_all_returns_newest_first_without_ttl_filtering(temp_cache):
         "https://example.com/mid",
         "https://example.com/old",
     ]
+
+
+def test_get_connection_adds_new_metadata_columns_to_existing_cache(temp_cache):
+    with sqlite3.connect(temp_cache) as conn:
+        conn.execute(
+            """
+            CREATE TABLE transcripts (
+                url TEXT PRIMARY KEY,
+                id TEXT,
+                source TEXT,
+                caption TEXT,
+                transcript TEXT,
+                slides TEXT,
+                content TEXT NOT NULL,
+                creator TEXT,
+                posted_at TEXT,
+                view_count INTEGER,
+                tags TEXT,
+                fetched_at INTEGER NOT NULL,
+                ttl_days INTEGER DEFAULT 30
+            )
+            """
+        )
+
+    with cache.get_connection() as conn:
+        columns = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(transcripts)").fetchall()
+        }
+
+    assert {"like_count", "duration_seconds", "canonical_url"} <= columns

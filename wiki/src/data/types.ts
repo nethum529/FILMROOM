@@ -10,6 +10,9 @@ export interface Post {
   creator: string
   posted_at: string | null
   view_count: number | null
+  like_count: number | null
+  duration_seconds: number | null
+  canonical_url: string | null
   tags: string[]
   fetched_at: number
 }

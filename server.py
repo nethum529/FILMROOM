@@ -1,6 +1,8 @@
 import os
 import sys
 
+# ruff: noqa: E402
+
 # LD_LIBRARY_PATH must be present when the process starts — os.environ changes
 # after startup don't affect the dynamic linker's search path cache.
 # If the CUDA 13-only compat dir exists and we haven't restarted yet, re-exec
@@ -150,6 +152,98 @@ def _get_caption(url: str) -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
+_POST_INFO_FIELDS = (
+    "uploader",
+    "upload_date",
+    "view_count",
+    "like_count",
+    "duration",
+    "webpage_url",
+)
+_POST_INFO_FORMAT = "\t".join(f"%({field})s" for field in _POST_INFO_FIELDS)
+_MISSING_METADATA_VALUES = {"", "NA", "None", "none", "null"}
+
+
+def _metadata_text(value: str) -> str | None:
+    value = value.strip()
+    return None if value in _MISSING_METADATA_VALUES else value
+
+
+def _metadata_int(value: str) -> int | None:
+    value = _metadata_text(value)
+    return int(value) if value and value.isdigit() else None
+
+
+def _metadata_date(value: str) -> str | None:
+    value = _metadata_text(value)
+    if value and len(value) == 8 and value.isdigit():
+        return f"{value[:4]}-{value[4:6]}-{value[6:]}"
+    return value
+
+
+def _get_post_info(url: str) -> dict:
+    try:
+        result = subprocess.run(
+            _ytdlp("--print", _POST_INFO_FORMAT, url),
+            capture_output=True, text=True,
+        )
+    except OSError:
+        return {}
+
+    if result.returncode != 0:
+        return {}
+
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    if not lines:
+        return {}
+
+    values = lines[0].split("\t")
+    if len(values) != len(_POST_INFO_FIELDS):
+        return {}
+
+    uploader, posted, views, likes, duration, canonical_url = values
+    return {
+        "url": url,
+        "canonical_url": _metadata_text(canonical_url),
+        "creator": _metadata_text(uploader),
+        "posted": _metadata_date(posted),
+        "views": _metadata_int(views),
+        "likes": _metadata_int(likes),
+        "duration_seconds": _metadata_int(duration),
+    }
+
+
+def _post_info_from_cache(url: str) -> dict | None:
+    hit = cache.cache_get(url)
+    if not hit:
+        return None
+
+    info = {
+        "url": url,
+        "canonical_url": hit.get("canonical_url"),
+        "creator": hit.get("creator") or None,
+        "posted": hit.get("posted_at"),
+        "views": hit.get("view_count"),
+        "likes": hit.get("like_count"),
+        "duration_seconds": hit.get("duration_seconds"),
+    }
+    if any(info[key] is not None for key in info if key != "url"):
+        return info
+    return None
+
+
+def _post_info_for_output(info: dict | None) -> dict:
+    info = info or {}
+    return {
+        "creator": info.get("creator"),
+        "posted": info.get("posted"),
+        "views": info.get("views"),
+        "likes": info.get("likes"),
+        "duration_seconds": info.get("duration_seconds"),
+        "canonical_url": info.get("canonical_url"),
+    }
+
+
 # ---------------------------------------------------------------------------
 # Video transcript
 # ---------------------------------------------------------------------------
@@ -276,6 +370,12 @@ def _source_from_url(url: str) -> str:
 
 
 @mcp.tool()
+def get_post_info(url: str) -> dict:
+    """Return structured post metadata without transcribing the media."""
+    return _get_post_info(url)
+
+
+@mcp.tool()
 def get_transcript(url: str, lang: str = "en") -> str:
     """Get all text content from a short-form video or image carousel URL.
 
@@ -312,6 +412,7 @@ def get_transcript(url: str, lang: str = "en") -> str:
     content = "\n\n".join(parts) or "[no content extracted]"
     if content != "[no content extracted]":
         tags = tagging.auto_tag(content)
+        post_info = _get_post_info(url)
         cache.cache_set(
             url,
             content=content,
@@ -319,6 +420,12 @@ def get_transcript(url: str, lang: str = "en") -> str:
             transcript=transcript,
             slides=ocr_text,
             source=_source_from_url(url),
+            creator=post_info.get("creator") or "",
+            posted_at=post_info.get("posted"),
+            view_count=post_info.get("views"),
+            like_count=post_info.get("likes"),
+            duration_seconds=post_info.get("duration_seconds"),
+            canonical_url=post_info.get("canonical_url"),
             tags=tags,
         )
 
@@ -330,7 +437,8 @@ def get_transcripts_from_page(url: str, lang: str = "en") -> list:
     """Get all text content from every post in an Instagram saved folder, profile, or playlist.
 
     Pass an Instagram saved collection URL, a profile/reels page, or any yt-dlp-supported
-    playlist URL. Returns a list of {url, content} dicts.
+    playlist URL. Returns a list of {url, content, creator, posted, views, likes}
+    dicts, with unavailable metadata set to null.
     """
     urls = _list_videos_from_page(url)
     if not urls:
@@ -342,7 +450,16 @@ def get_transcripts_from_page(url: str, lang: str = "en") -> list:
             content = get_transcript(video_url, lang=lang)
         except Exception as e:
             content = f"[error: {e}]"
-        results.append({"url": video_url, "content": content})
+
+        post_info = _post_info_from_cache(video_url)
+        if post_info is None:
+            post_info = _get_post_info(video_url)
+
+        results.append({
+            "url": video_url,
+            "content": content,
+            **_post_info_for_output(post_info),
+        })
 
     return results
 

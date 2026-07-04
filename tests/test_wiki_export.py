@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 
 import cache
 import wiki_export
@@ -21,6 +20,9 @@ def test_export_wiki_data_writes_cache_posts(monkeypatch, tmp_path):
         creator="creator one",
         posted_at="2026-06-27",
         view_count=100,
+        like_count=10,
+        duration_seconds=30,
+        canonical_url="https://example.com/canonical-one",
         tags=["alpha", "beta"],
     )
     cache.cache_set(
@@ -34,6 +36,9 @@ def test_export_wiki_data_writes_cache_posts(monkeypatch, tmp_path):
         creator="creator two",
         posted_at="2026-06-26",
         view_count=200,
+        like_count=20,
+        duration_seconds=60,
+        canonical_url="https://example.com/canonical-two",
         tags=["gamma"],
     )
 
@@ -56,6 +61,9 @@ def test_export_wiki_data_writes_cache_posts(monkeypatch, tmp_path):
         "creator",
         "posted_at",
         "view_count",
+        "like_count",
+        "duration_seconds",
+        "canonical_url",
         "tags",
         "fetched_at",
     }

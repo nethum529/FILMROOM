@@ -70,13 +70,34 @@ than I can imagine. It's the same process I use at a consulting firm
 that I was working at as a 22-year-old on a six-figure salary...
 ```
 
+For post metadata:
+```
+$ get_post_info("https://www.instagram.com/p/DZ4_iqYN_vD/")
+
+{
+  "url": "https://www.instagram.com/p/DZ4_iqYN_vD/",
+  "canonical_url": "https://www.instagram.com/p/DZ4_iqYN_vD/",
+  "creator": "creator_name",
+  "posted": "2026-07-03",
+  "views": 1840000,
+  "likes": 53000,
+  "duration_seconds": 42
+}
+```
+
 For saved collections:
 ```
 $ get_transcripts_from_page("https://www.instagram.com/user/saved/my-list/123456/")
 
 [
-  { "url": "https://instagram.com/p/ABC", "content": "[Caption]\n...\n\n[Transcript]\n..." },
-  { "url": "https://instagram.com/p/DEF", "content": "[Caption]\n...\n\n[Slides]\n..." },
+  {
+    "url": "https://instagram.com/p/ABC",
+    "content": "[Caption]\n...\n\n[Transcript]\n...",
+    "creator": "creator_name",
+    "posted": "2026-07-03",
+    "views": 1840000,
+    "likes": 53000
+  },
   ...
 ]
 ```

@@ -11,7 +11,8 @@
 
 > **Give your AI agent eyes (and ears) for short-form video.** Paste a URL, get text back.
 
-An MCP server that reads YouTube, TikTok, Instagram Reels, carousels, and saved collections — no API keys, no logins to manage, no copy-pasting. It figures out the fastest path to text and takes it.
+An MCP server that reads YouTube, TikTok, Instagram Reels, X/Twitter videos, podcasts, audio URLs, carousels, and saved collections with no API keys, no logins to manage, and no copy-pasting.
+It figures out the fastest path to text and takes it.
 
 ---
 
@@ -93,6 +94,8 @@ $ get_transcripts_from_page("https://www.instagram.com/user/saved/my-list/123456
 | Instagram Reels | yes | yt-dlp + Whisper | `get_transcript` |
 | Instagram Carousels | yes | Scrapling + OCR | `get_transcript` |
 | Instagram Saved Collections | yes | Scrapling + enumeration | `get_transcripts_from_page` |
+| X / Twitter videos | no (public) | yt-dlp + Whisper | `get_transcript` |
+| Podcasts / audio URLs | no (public) | yt-dlp + Whisper | `get_transcript` |
 
 Cookies are read automatically from your Firefox profile. No exporting, no pasting.
 

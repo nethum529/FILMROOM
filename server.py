@@ -25,6 +25,7 @@ import io
 import shutil
 import subprocess
 import tempfile
+from urllib.parse import urlparse
 
 import ctranslate2
 import requests as _requests
@@ -40,6 +41,35 @@ mcp = FastMCP("reel-watcher")
 _DEVICE = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
 _COMPUTE_TYPE = "float16" if _DEVICE == "cuda" else "int8"
 _WHISPER_MODEL = "small" if _DEVICE == "cuda" else "base"
+
+_TWITTER_DOMAINS = ("x.com", "twitter.com")
+_AUDIO_PLATFORMS = (
+    "soundcloud.com",
+    "anchor.fm",
+    "buzzsprout.com",
+    "podbean.com",
+    "spotify.com",
+)
+_AUDIO_EXTENSIONS = (".mp3", ".wav", ".m4a", ".ogg", ".flac")
+
+
+def _url_host(url: str) -> str:
+    return (urlparse(url).hostname or "").lower()
+
+
+def _host_matches(host: str, domains: tuple[str, ...]) -> bool:
+    return any(host == domain or host.endswith(f".{domain}") for domain in domains)
+
+
+def _is_twitter(url: str) -> bool:
+    return _host_matches(_url_host(url), _TWITTER_DOMAINS)
+
+
+def _is_audio_only(url: str) -> bool:
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    path = parsed.path.lower()
+    return _host_matches(host, _AUDIO_PLATFORMS) or path.endswith(_AUDIO_EXTENSIONS)
 
 
 # ---------------------------------------------------------------------------
@@ -156,21 +186,23 @@ def _get_caption(url: str) -> str:
 
 def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
     """Returns (transcript, is_image_carousel).
-    is_image_carousel=True means yt-dlp found no video — caller should try OCR."""
+    is_image_carousel=True means yt-dlp found no video, so caller should try OCR."""
     out_template = os.path.join(tmp, "%(id)s.%(ext)s")
 
-    subprocess.run(
-        _ytdlp(
-            "--write-auto-sub", "--sub-lang", lang,
-            "--skip-download", "--convert-subs", "srt",
-            "--output", out_template, url,
-        ),
-        capture_output=True, text=True,
-    )
+    if not (_is_twitter(url) or _is_audio_only(url)):
+        subprocess.run(
+            _ytdlp(
+                "--write-auto-sub", "--sub-lang", lang,
+                "--skip-download", "--convert-subs", "srt",
+                "--output", out_template, url,
+            ),
+            capture_output=True, text=True,
+        )
 
-    srt_files = glob.glob(os.path.join(tmp, "*.srt"))
-    if srt_files:
-        return _clean_srt(open(srt_files[0]).read()), False
+        srt_files = glob.glob(os.path.join(tmp, "*.srt"))
+        if srt_files:
+            with open(srt_files[0], encoding="utf-8") as srt:
+                return _clean_srt(srt.read()), False
 
     audio_template = os.path.join(tmp, "audio.%(ext)s")
     result = subprocess.run(
@@ -272,19 +304,24 @@ def _source_from_url(url: str) -> str:
         return "tiktok"
     if "youtube.com" in url or "youtu.be" in url:
         return "youtube"
+    if _is_twitter(url):
+        return "twitter"
+    if _is_audio_only(url):
+        return "audio"
     return ""
 
 
 @mcp.tool()
 def get_transcript(url: str, lang: str = "en") -> str:
-    """Get all text content from a short-form video or image carousel URL.
+    """Get all text content from a media, audio, or image carousel URL.
 
     Returns a structured string containing any combination of:
     - [Caption]: the post caption written by the creator
     - [Transcript]: speech-to-text from video audio (GPU-accelerated via Whisper)
     - [Slides]: OCR text from image carousel slides
 
-    Supports YouTube, YouTube Shorts, TikTok, Instagram Reels, and Instagram carousels.
+    Supports YouTube, YouTube Shorts, TikTok, Instagram Reels, Instagram carousels,
+    X/Twitter videos, and podcast/audio-only URLs.
     """
     hit = cache.cache_get(url)
     if hit:

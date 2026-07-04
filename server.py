@@ -40,6 +40,17 @@ mcp = FastMCP("reel-watcher")
 _DEVICE = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
 _COMPUTE_TYPE = "float16" if _DEVICE == "cuda" else "int8"
 _WHISPER_MODEL = "small" if _DEVICE == "cuda" else "base"
+_WHISPER_MODEL_SIZES_GB = {
+    "tiny": 0.08,
+    "base": 0.15,
+    "small": 0.5,
+    "medium": 1.5,
+    "large": 3.0,
+    "large-v1": 3.0,
+    "large-v2": 3.0,
+    "large-v3": 3.0,
+}
+_WHISPER_DOWNLOAD_BUFFER_GB = 0.2
 
 
 # ---------------------------------------------------------------------------
@@ -67,6 +78,57 @@ def _ytdlp(*args: str) -> list[str]:
     if _BROWSER:
         cmd += ["--cookies-from-browser", _BROWSER]
     return cmd + list(args)
+
+
+def _whisper_cache_dir() -> str:
+    if os.environ.get("HF_HUB_CACHE"):
+        return os.path.expanduser(os.environ["HF_HUB_CACHE"])
+    hf_home = os.environ.get("HF_HOME", "~/.cache/huggingface")
+    return os.path.join(os.path.expanduser(hf_home), "hub")
+
+
+def _whisper_model_cache_path(model_name: str, cache_dir: str) -> str:
+    if os.path.isdir(model_name):
+        return model_name
+    model_id = model_name if "/" in model_name else f"Systran/faster-whisper-{model_name}"
+    return os.path.join(cache_dir, "models--" + model_id.replace("/", "--"))
+
+
+def _whisper_model_is_cached(model_name: str, cache_dir: str) -> bool:
+    cache_path = _whisper_model_cache_path(model_name, cache_dir)
+    snapshots_dir = os.path.join(cache_path, "snapshots")
+    if not os.path.isdir(snapshots_dir):
+        return os.path.isdir(model_name)
+    for _root, _dirs, files in os.walk(snapshots_dir):
+        if files:
+            return True
+    return False
+
+
+def _ensure_whisper_model_available(model_name: str | None = None) -> None:
+    if model_name is None:
+        model_name = _WHISPER_MODEL
+    cache_dir = _whisper_cache_dir()
+    if _whisper_model_is_cached(model_name, cache_dir):
+        return
+
+    os.makedirs(cache_dir, exist_ok=True)
+    free_gb = shutil.disk_usage(cache_dir).free / 1e9
+    model_size_gb = _WHISPER_MODEL_SIZES_GB.get(model_name, 0.5)
+    required_gb = model_size_gb + _WHISPER_DOWNLOAD_BUFFER_GB
+    if free_gb < required_gb:
+        raise RuntimeError(
+            "Insufficient disk space for Whisper model download: "
+            f"model='{model_name}', need at least {required_gb:.2f}GB "
+            f"({model_size_gb:.2f}GB model + {_WHISPER_DOWNLOAD_BUFFER_GB:.2f}GB buffer), "
+            f"have {free_gb:.2f}GB free at {cache_dir}."
+        )
+
+
+def _load_whisper_model():
+    _ensure_whisper_model_available()
+    from faster_whisper import WhisperModel
+    return WhisperModel(_WHISPER_MODEL, device=_DEVICE, compute_type=_COMPUTE_TYPE)
 
 
 def _find_firefox_cookies() -> str:
@@ -185,8 +247,7 @@ def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
     if not audio_files:
         return "", False
 
-    from faster_whisper import WhisperModel
-    model = WhisperModel(_WHISPER_MODEL, device=_DEVICE, compute_type=_COMPUTE_TYPE)
+    model = _load_whisper_model()
     segments, _ = model.transcribe(audio_files[0], language=lang)
     return " ".join(s.text.strip() for s in segments), False
 

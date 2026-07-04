@@ -1,3 +1,5 @@
+# ruff: noqa: E402
+
 import os
 import sys
 
@@ -21,10 +23,13 @@ if os.path.isdir(_CUDA_COMPAT) and "__REEL_WATCHER_RESTARTED" not in os.environ:
     os.execve(sys.executable, [sys.executable] + sys.argv, _env)
 
 import glob
+import functools
 import io
+import random
 import shutil
 import subprocess
 import tempfile
+import time
 
 import ctranslate2
 import requests as _requests
@@ -45,6 +50,7 @@ _WHISPER_MODEL = "small" if _DEVICE == "cuda" else "base"
 # ---------------------------------------------------------------------------
 # Browser / cookie helpers
 # ---------------------------------------------------------------------------
+
 
 def _detect_browser() -> str | None:
     candidates = {
@@ -69,11 +75,94 @@ def _ytdlp(*args: str) -> list[str]:
     return cmd + list(args)
 
 
+_RETRY_ATTEMPTS = 3
+_RETRY_BASE_DELAY = 2.0
+
+
+def _is_retryable_error(message: str) -> bool:
+    text = message.lower()
+    retryable_markers = (
+        "429",
+        "403",
+        "rate",
+        "throttl",
+        "too many requests",
+        "temporarily unavailable",
+        "timeout",
+        "timed out",
+        "connection reset",
+        "connection aborted",
+        "http error 5",
+        "502",
+        "503",
+        "504",
+    )
+    return any(marker in text for marker in retryable_markers)
+
+
+def _retry_delay(attempt: int, base_delay: float = _RETRY_BASE_DELAY) -> float:
+    backoff = base_delay * (2**attempt)
+    return backoff + random.uniform(0, min(1.0, backoff * 0.25))
+
+
+def _log_retry(context: str, next_attempt: int, attempts: int, delay: float) -> None:
+    print(
+        f"{context} hit a transient error; retrying ({next_attempt}/{attempts}) in {delay:.1f}s...",
+        file=sys.stderr,
+    )
+
+
+def _with_retry(
+    fn=None,
+    *,
+    attempts: int = _RETRY_ATTEMPTS,
+    base_delay: float = _RETRY_BASE_DELAY,
+    context: str | None = None,
+):
+    def decorator(func):
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            retry_context = context or func.__name__
+            for attempt in range(attempts):
+                try:
+                    return func(*args, **kwargs)
+                except Exception as exc:
+                    if not _is_retryable_error(str(exc)) or attempt == attempts - 1:
+                        raise
+
+                    delay = _retry_delay(attempt, base_delay)
+                    _log_retry(retry_context, attempt + 2, attempts, delay)
+                    time.sleep(delay)
+
+        return wrapper
+
+    return decorator(fn) if fn is not None else decorator
+
+
+def _run_ytdlp_with_retry(*args: str) -> subprocess.CompletedProcess[str]:
+    cmd = _ytdlp(*args)
+    for attempt in range(_RETRY_ATTEMPTS):
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        stderr = result.stderr or ""
+        if (
+            result.returncode == 0
+            or not _is_retryable_error(stderr)
+            or attempt == _RETRY_ATTEMPTS - 1
+        ):
+            return result
+
+        delay = _retry_delay(attempt)
+        _log_retry("yt-dlp", attempt + 2, _RETRY_ATTEMPTS, delay)
+        time.sleep(delay)
+
+    return result
+
+
 def _find_firefox_cookies() -> str:
     """Return path to the Firefox cookies.sqlite, searching common locations."""
     patterns = [
-        "~/.config/mozilla/firefox/*/cookies.sqlite",   # Linux
-        "~/.mozilla/firefox/*/cookies.sqlite",           # Linux (alt)
+        "~/.config/mozilla/firefox/*/cookies.sqlite",  # Linux
+        "~/.mozilla/firefox/*/cookies.sqlite",  # Linux (alt)
         "~/Library/Application Support/Firefox/Profiles/*/cookies.sqlite",  # macOS
     ]
     for pattern in patterns:
@@ -89,8 +178,11 @@ def _find_firefox_cookies() -> str:
 def _instagram_cookies() -> list[dict]:
     """Load Instagram cookies from the user's Firefox profile."""
     import browser_cookie3
+
     cookie_file = _find_firefox_cookies()
-    raw = list(browser_cookie3.firefox(cookie_file=cookie_file, domain_name="instagram.com"))
+    raw = list(
+        browser_cookie3.firefox(cookie_file=cookie_file, domain_name="instagram.com")
+    )
     return [
         {"name": c.name, "value": c.value, "domain": ".instagram.com", "path": "/"}
         for c in raw
@@ -100,6 +192,7 @@ def _instagram_cookies() -> list[dict]:
 # ---------------------------------------------------------------------------
 # SRT cleaning
 # ---------------------------------------------------------------------------
+
 
 def _clean_srt(content: str) -> str:
     text_lines = []
@@ -125,7 +218,7 @@ def _clean_srt(content: str) -> str:
         if result:
             skipped = False
             for overlap in range(min(20, len(result), len(words) - i), 1, -1):
-                if result[-overlap:] == words[i:i + overlap]:
+                if result[-overlap:] == words[i : i + overlap]:
                     i += overlap
                     skipped = True
                     break
@@ -142,11 +235,9 @@ def _clean_srt(content: str) -> str:
 # Caption
 # ---------------------------------------------------------------------------
 
+
 def _get_caption(url: str) -> str:
-    result = subprocess.run(
-        _ytdlp("--print", "description", url),
-        capture_output=True, text=True,
-    )
+    result = _run_ytdlp_with_retry("--print", "description", url)
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
@@ -154,18 +245,23 @@ def _get_caption(url: str) -> str:
 # Video transcript
 # ---------------------------------------------------------------------------
 
+
+@_with_retry(context="transcript fetch")
 def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
     """Returns (transcript, is_image_carousel).
     is_image_carousel=True means yt-dlp found no video — caller should try OCR."""
     out_template = os.path.join(tmp, "%(id)s.%(ext)s")
 
-    subprocess.run(
-        _ytdlp(
-            "--write-auto-sub", "--sub-lang", lang,
-            "--skip-download", "--convert-subs", "srt",
-            "--output", out_template, url,
-        ),
-        capture_output=True, text=True,
+    _run_ytdlp_with_retry(
+        "--write-auto-sub",
+        "--sub-lang",
+        lang,
+        "--skip-download",
+        "--convert-subs",
+        "srt",
+        "--output",
+        out_template,
+        url,
     )
 
     srt_files = glob.glob(os.path.join(tmp, "*.srt"))
@@ -173,9 +269,8 @@ def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
         return _clean_srt(open(srt_files[0]).read()), False
 
     audio_template = os.path.join(tmp, "audio.%(ext)s")
-    result = subprocess.run(
-        _ytdlp("-x", "--audio-format", "mp3", "--output", audio_template, url),
-        capture_output=True, text=True,
+    result = _run_ytdlp_with_retry(
+        "-x", "--audio-format", "mp3", "--output", audio_template, url
     )
 
     if result.returncode != 0:
@@ -186,6 +281,7 @@ def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
         return "", False
 
     from faster_whisper import WhisperModel
+
     model = WhisperModel(_WHISPER_MODEL, device=_DEVICE, compute_type=_COMPUTE_TYPE)
     segments, _ = model.transcribe(audio_files[0], language=lang)
     return " ".join(s.text.strip() for s in segments), False
@@ -195,16 +291,31 @@ def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
 # Carousel image OCR
 # ---------------------------------------------------------------------------
 
+
+@_with_retry(context="carousel image fetch")
 def _get_carousel_image_urls(url: str) -> list[str]:
     from scrapling.fetchers import DynamicFetcher
+
     cookies = _instagram_cookies()
-    page = DynamicFetcher.fetch(url, headless=True, network_idle=True, cookies=cookies, timeout=20000)
+    page = DynamicFetcher.fetch(
+        url, headless=True, network_idle=True, cookies=cookies, timeout=20000
+    )
     imgs = page.css('img[src*="t51.82787-15"]::attr(src)').getall()
     return list(dict.fromkeys(imgs))
 
 
+@_with_retry(context="carousel image download")
+def _download_image(img_url: str, headers: dict[str, str]):
+    resp = _requests.get(img_url, headers=headers, timeout=10)
+    status_code = getattr(resp, "status_code", 200)
+    if status_code in {403, 429, 502, 503, 504} or status_code >= 500:
+        raise RuntimeError(f"image download failed with HTTP {status_code}")
+    return resp
+
+
 def _preprocess_for_ocr(img):
     from PIL import ImageFilter, ImageOps
+
     img = img.convert("L")
     img = ImageOps.autocontrast(img)
     img = img.filter(ImageFilter.SHARPEN)
@@ -215,13 +326,17 @@ def _ocr_images(image_urls: list[str]) -> str:
     import pytesseract
     from PIL import Image
 
-    headers = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"}
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
+    }
     texts: list[str] = []
     for img_url in image_urls:
         try:
-            resp = _requests.get(img_url, headers=headers, timeout=10)
+            resp = _download_image(img_url, headers)
             img = Image.open(io.BytesIO(resp.content)).convert("RGB")
-            text = pytesseract.image_to_string(_preprocess_for_ocr(img), config="--psm 6").strip()
+            text = pytesseract.image_to_string(
+                _preprocess_for_ocr(img), config="--psm 6"
+            ).strip()
             if text:
                 texts.append(text)
         except Exception:
@@ -233,10 +348,14 @@ def _ocr_images(image_urls: list[str]) -> str:
 # Instagram saved collection listing
 # ---------------------------------------------------------------------------
 
+
 def _list_instagram_collection(url: str) -> list[str]:
     from scrapling.fetchers import DynamicFetcher
+
     cookies = _instagram_cookies()
-    page = DynamicFetcher.fetch(url, headless=True, network_idle=True, cookies=cookies, timeout=20000)
+    page = DynamicFetcher.fetch(
+        url, headless=True, network_idle=True, cookies=cookies, timeout=20000
+    )
     links = page.css('a[href*="/p/"]::attr(href)').getall()
     links += page.css('a[href*="/reel/"]::attr(href)').getall()
     seen: set[str] = set()
@@ -252,10 +371,7 @@ def _list_instagram_collection(url: str) -> list[str]:
 def _list_videos_from_page(url: str) -> list[str]:
     if "instagram.com" in url and "/saved/" in url:
         return _list_instagram_collection(url)
-    result = subprocess.run(
-        _ytdlp("--flat-playlist", "--print", "webpage_url", url),
-        capture_output=True, text=True,
-    )
+    result = _run_ytdlp_with_retry("--flat-playlist", "--print", "webpage_url", url)
     if result.returncode != 0:
         raise RuntimeError(f"Failed to list videos: {result.stderr[:400]}")
     return [u.strip() for u in result.stdout.strip().splitlines() if u.strip()]
@@ -264,6 +380,7 @@ def _list_videos_from_page(url: str) -> list[str]:
 # ---------------------------------------------------------------------------
 # MCP tools
 # ---------------------------------------------------------------------------
+
 
 def _source_from_url(url: str) -> str:
     if "instagram.com" in url:

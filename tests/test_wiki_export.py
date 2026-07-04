@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 
 import cache
 import wiki_export

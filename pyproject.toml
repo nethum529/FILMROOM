@@ -19,6 +19,11 @@ dependencies = [
     "ctranslate2>=4.0.0",
 ]
 
+[project.optional-dependencies]
+test = [
+    "pytest>=8.0",
+]
+
 [project.scripts]
 reel-watcher = "server:main"
 

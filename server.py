@@ -150,6 +150,19 @@ def _get_caption(url: str) -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
+def _classify_error(error: str) -> str:
+    normalized = error.lower()
+    if "not available in your country" in normalized or "geo" in normalized:
+        return "[Geo-blocked]"
+    if "private" in normalized or "login" in normalized or "sign in" in normalized:
+        return "[Login required]"
+    if "copyright" in normalized:
+        return "[Copyright blocked]"
+    if "not found" in normalized or "404" in normalized:
+        return "[Not found]"
+    return "[Transcript unavailable]"
+
+
 # ---------------------------------------------------------------------------
 # Video transcript
 # ---------------------------------------------------------------------------
@@ -179,7 +192,9 @@ def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
     )
 
     if result.returncode != 0:
-        return "", "No video formats found" in result.stderr
+        if "no video formats found" in result.stderr.lower():
+            return "", True
+        return _classify_error(result.stderr), False
 
     audio_files = glob.glob(os.path.join(tmp, "audio.*"))
     if not audio_files:

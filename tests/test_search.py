@@ -60,6 +60,27 @@ def test_search_cache_returns_empty_list_for_non_match(monkeypatch, tmp_path):
     assert search.search_cache("sourdough") == []
 
 
+def test_search_cache_treats_punctuation_as_literal_query_text(monkeypatch, tmp_path):
+    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+    cache.cache_set(
+        "https://example.com/python-api",
+        content="This Python API tutorial covers subprocess mocking.",
+    )
+    search.rebuild_fts_index()
+
+    assert [result["url"] for result in search.search_cache("python-api?")] == [
+        "https://example.com/python-api"
+    ]
+
+
+def test_search_cache_returns_empty_for_punctuation_only_query(monkeypatch, tmp_path):
+    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+    cache.cache_set("https://example.com/video", content="Searchable content.")
+    search.rebuild_fts_index()
+
+    assert search.search_cache("?!") == []
+
+
 def test_search_cache_works_without_sqlite_vec(monkeypatch, tmp_path):
     monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
     monkeypatch.setitem(sys.modules, "sqlite_vec", None)

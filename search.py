@@ -1,4 +1,5 @@
 import json
+import re
 import sqlite3
 
 import cache
@@ -68,8 +69,14 @@ def rebuild_fts_index() -> int:
         return count
 
 
+def _fts_query(query: str) -> str:
+    terms = re.findall(r"[\w]+", query)
+    return " ".join(f'"{term}"' for term in terms)
+
+
 def search_cache(query: str, limit: int = 20) -> list[dict]:
-    if not query.strip():
+    match_query = _fts_query(query)
+    if not match_query:
         return []
 
     with cache.get_connection() as conn:
@@ -88,7 +95,7 @@ def search_cache(query: str, limit: int = 20) -> list[dict]:
             ORDER BY score
             LIMIT ?
             """,
-            (query, limit),
+            (match_query, limit),
         ).fetchall()
 
     return [

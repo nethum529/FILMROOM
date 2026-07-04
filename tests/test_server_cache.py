@@ -40,6 +40,81 @@ def test_get_transcript_returns_cached_content_without_rerunning_pipeline(monkey
     assert post["tags"] == ["coding"]
 
 
+def test_get_transcript_uses_carousel_ocr_when_video_has_no_formats(monkeypatch, tmp_path):
+    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+
+    monkeypatch.setattr(server, "_get_caption", lambda _url: "Design notes")
+    monkeypatch.setattr(server, "_get_video_transcript", lambda _url, _lang, _tmp: ("", True))
+    monkeypatch.setattr(server, "_get_carousel_image_urls", lambda _url: ["https://img/1.jpg"])
+    monkeypatch.setattr(server, "_ocr_images", lambda _urls: "Slide text from carousel")
+
+    url = "https://www.instagram.com/p/carousel/"
+
+    content = server.get_transcript(url)
+    post = cache.cache_get(url)
+
+    assert content == "[Caption]\nDesign notes\n\n[Slides]\nSlide text from carousel"
+    assert post["caption"] == "Design notes"
+    assert post["transcript"] == ""
+    assert post["slides"] == "Slide text from carousel"
+    assert post["tags"] == ["design"]
+
+
+def test_get_transcript_does_not_cache_empty_extraction(monkeypatch, tmp_path):
+    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+
+    monkeypatch.setattr(server, "_get_caption", lambda _url: "")
+    monkeypatch.setattr(server, "_get_video_transcript", lambda _url, _lang, _tmp: ("", False))
+
+    url = "https://youtu.be/empty"
+
+    assert server.get_transcript(url) == "[no content extracted]"
+    assert cache.cache_get(url) is None
+
+
+def test_get_transcript_caches_classified_transcript_errors(monkeypatch, tmp_path):
+    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+
+    monkeypatch.setattr(server, "_get_caption", lambda _url: "")
+    monkeypatch.setattr(
+        server,
+        "_get_video_transcript",
+        lambda _url, _lang, _tmp: ("[Geo-blocked]", False),
+    )
+
+    url = "https://youtu.be/geoblocked"
+
+    assert server.get_transcript(url) == "[Transcript]\n[Geo-blocked]"
+    assert cache.cache_get(url)["transcript"] == "[Geo-blocked]"
+
+
+def test_get_transcripts_from_page_returns_errors_per_video(monkeypatch):
+    monkeypatch.setattr(server, "_list_videos_from_page", lambda _url: ["one", "two"])
+
+    def fake_get_transcript(url, lang="en"):
+        if url == "two":
+            raise RuntimeError("download failed")
+        return f"{url}:{lang}"
+
+    monkeypatch.setattr(server, "get_transcript", fake_get_transcript)
+
+    assert server.get_transcripts_from_page("playlist", lang="es") == [
+        {"url": "one", "content": "one:es"},
+        {"url": "two", "content": "[error: download failed]"},
+    ]
+
+
+def test_get_transcripts_from_page_raises_when_page_has_no_videos(monkeypatch):
+    monkeypatch.setattr(server, "_list_videos_from_page", lambda _url: [])
+
+    try:
+        server.get_transcripts_from_page("playlist")
+    except RuntimeError as exc:
+        assert str(exc) == "No videos found at that URL"
+    else:
+        raise AssertionError("expected RuntimeError")
+
+
 def test_search_cache_and_build_wiki_are_registered_mcp_tools(monkeypatch, tmp_path):
     monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
 

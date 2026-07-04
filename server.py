@@ -1,6 +1,8 @@
 import os
 import sys
 
+# ruff: noqa: E402
+
 # LD_LIBRARY_PATH must be present when the process starts — os.environ changes
 # after startup don't affect the dynamic linker's search path cache.
 # If the CUDA 13-only compat dir exists and we haven't restarted yet, re-exec
@@ -40,6 +42,209 @@ mcp = FastMCP("reel-watcher")
 _DEVICE = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
 _COMPUTE_TYPE = "float16" if _DEVICE == "cuda" else "int8"
 _WHISPER_MODEL = "small" if _DEVICE == "cuda" else "base"
+
+
+_ERROR_PATTERNS: list[tuple[tuple[str, ...], str]] = [
+    (
+        (
+            "not available in your country",
+            "not available in your region",
+            "not available from your location",
+            "geo-restricted",
+            "georestricted",
+            "geo restricted",
+            "country restricted",
+        ),
+        "[Geo-blocked] This video is not available in your region.",
+    ),
+    (
+        (
+            "private video",
+            "this video is private",
+            "private account",
+            "account is private",
+            "permission to access",
+        ),
+        "[Private] This video is private or the account is private.",
+    ),
+    (
+        (
+            "copyright",
+            "blocked on copyright grounds",
+            "copyright claim",
+        ),
+        "[Copyright] This video is blocked due to a copyright claim.",
+    ),
+    (
+        (
+            "age-restricted",
+            "age restricted",
+            "confirm your age",
+            "inappropriate for some users",
+        ),
+        "[Age-restricted] Sign in to an account old enough to view this content.",
+    ),
+    (
+        (
+            "video has been removed",
+            "video unavailable",
+            "this video is unavailable",
+            "has been deleted",
+            "was deleted",
+            "removed by the uploader",
+            "removed by user",
+        ),
+        "[Removed] This video was deleted or is no longer available.",
+    ),
+    (
+        (
+            "http error 429",
+            "too many requests",
+            "rate limit",
+            "rate-limit",
+            "rate limited",
+            "temporarily blocked",
+        ),
+        "[Rate-limited] Too many requests. Wait a few minutes before trying again.",
+    ),
+    (
+        (
+            "cookie",
+            "cookies",
+        ),
+        "[Cookie error] Browser cookies are missing or stale. Refresh your browser session.",
+    ),
+    (
+        (
+            "login required",
+            "log in to",
+            "login to",
+            "sign in to",
+            "sign in if",
+            "authentication required",
+            "please log in",
+            "please sign in",
+        ),
+        "[Login required] Check that your browser is logged into this platform.",
+    ),
+    (
+        (
+            "unsupported url",
+            "not a valid url",
+            "no suitable extractor",
+        ),
+        "[Unsupported URL] This URL format is not supported yet.",
+    ),
+    (
+        (
+            "no video formats found",
+            "requested format is not available",
+            "no media found",
+            "does not contain a video",
+        ),
+        "[No audio] Image carousel or music-only post: no audio to transcribe.",
+    ),
+    (
+        (
+            "cuda out of memory",
+            "outofmemoryerror",
+            "out of memory",
+        ),
+        "[Transcription error] Whisper ran out of memory while transcribing audio.",
+    ),
+    (
+        (
+            "failed to load audio",
+            "invalid data found when processing input",
+            "could not open audio",
+        ),
+        "[Transcription error] Whisper could not read the downloaded audio.",
+    ),
+]
+
+
+def _classify_error(stderr: str) -> str:
+    """Convert yt-dlp or Whisper stderr into a stable, user-facing error."""
+    cleaned = " ".join((stderr or "").split())
+    stderr_lower = cleaned.lower()
+    for patterns, message in _ERROR_PATTERNS:
+        if any(pattern in stderr_lower for pattern in patterns):
+            return message
+
+    detail = cleaned[:200] if cleaned else "yt-dlp could not process this URL."
+    return f"[Error] Could not retrieve content: {detail}"
+
+
+def _is_image_carousel_error(stderr: str, url: str) -> bool:
+    if "instagram.com" not in url:
+        return False
+    stderr_lower = (stderr or "").lower()
+    return any(
+        pattern in stderr_lower
+        for pattern in (
+            "no video formats found",
+            "requested format is not available",
+            "no media found",
+            "does not contain a video",
+        )
+    )
+
+
+def _is_transient_error(text: str) -> bool:
+    return (text or "").startswith(
+        (
+            "[Cookie error]",
+            "[Error]",
+            "[Login required]",
+            "[Rate-limited]",
+            "[Transcription error]",
+        )
+    )
+
+
+def _should_cache_content(content: str, transcript: str) -> bool:
+    if _is_transient_error(transcript) or _is_transient_error(content):
+        return False
+    if _is_classified_error(transcript):
+        return transcript.startswith(
+            (
+                "[Copyright]",
+                "[Geo-blocked]",
+                "[No audio]",
+                "[Removed]",
+                "[Unsupported URL]",
+            )
+        )
+    if not _is_classified_error(content):
+        return True
+    return content.startswith(
+        (
+            "[Copyright]",
+            "[Geo-blocked]",
+            "[No audio]",
+            "[Removed]",
+            "[Unsupported URL]",
+        )
+    )
+
+
+def _is_classified_error(text: str) -> bool:
+    return (text or "").startswith(
+        (
+            "[Age-restricted]",
+            "[Cookie error]",
+            "[Copyright]",
+            "[Error]",
+            "[Geo-blocked]",
+            "[Login required]",
+            "[No audio]",
+            "[Private]",
+            "[Rate-limited]",
+            "[Removed]",
+            "[Transcription error]",
+            "[Unsupported URL]",
+        )
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -179,16 +384,20 @@ def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
     )
 
     if result.returncode != 0:
-        return "", "No video formats found" in result.stderr
+        return _classify_error(result.stderr), _is_image_carousel_error(result.stderr, url)
 
     audio_files = glob.glob(os.path.join(tmp, "audio.*"))
     if not audio_files:
-        return "", False
+        return "[Error] Could not retrieve content: yt-dlp did not download any audio.", False
 
-    from faster_whisper import WhisperModel
-    model = WhisperModel(_WHISPER_MODEL, device=_DEVICE, compute_type=_COMPUTE_TYPE)
-    segments, _ = model.transcribe(audio_files[0], language=lang)
-    return " ".join(s.text.strip() for s in segments), False
+    try:
+        from faster_whisper import WhisperModel
+
+        model = WhisperModel(_WHISPER_MODEL, device=_DEVICE, compute_type=_COMPUTE_TYPE)
+        segments, _ = model.transcribe(audio_files[0], language=lang)
+        return " ".join(s.text.strip() for s in segments), False
+    except Exception as e:
+        return _classify_error(str(e)), False
 
 
 # ---------------------------------------------------------------------------
@@ -300,17 +509,26 @@ def get_transcript(url: str, lang: str = "en") -> str:
     with tempfile.TemporaryDirectory() as tmp:
         transcript, is_carousel = _get_video_transcript(url, lang, tmp)
 
-    if transcript and transcript.strip() != "[no speech detected]":
+    if is_carousel and "instagram.com" in url:
+        try:
+            image_urls = _get_carousel_image_urls(url)
+            if image_urls:
+                ocr_text = _ocr_images(image_urls)
+                if ocr_text:
+                    parts.append(f"[Slides]\n{ocr_text}")
+        except Exception as e:
+            transcript = _classify_error(str(e))
+        if not ocr_text and transcript:
+            parts.append(transcript)
+    elif transcript.strip() == "[no speech detected]":
+        pass
+    elif transcript and _is_classified_error(transcript):
+        parts.append(transcript)
+    elif transcript:
         parts.append(f"[Transcript]\n{transcript}")
-    elif is_carousel:
-        image_urls = _get_carousel_image_urls(url)
-        if image_urls:
-            ocr_text = _ocr_images(image_urls)
-            if ocr_text:
-                parts.append(f"[Slides]\n{ocr_text}")
 
     content = "\n\n".join(parts) or "[no content extracted]"
-    if content != "[no content extracted]":
+    if content != "[no content extracted]" and _should_cache_content(content, transcript):
         tags = tagging.auto_tag(content)
         cache.cache_set(
             url,

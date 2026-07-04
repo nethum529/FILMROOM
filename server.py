@@ -1,3 +1,4 @@
+# ruff: noqa: E402
 import os
 import sys
 
@@ -25,6 +26,7 @@ import io
 import shutil
 import subprocess
 import tempfile
+from urllib.parse import urljoin, urlparse
 
 import ctranslate2
 import requests as _requests
@@ -82,19 +84,45 @@ def _find_firefox_cookies() -> str:
             return matches[0]
     raise RuntimeError(
         "Could not find Firefox cookie file. "
-        "Make sure Firefox is installed and you have logged into Instagram in it."
+        "Make sure Firefox is installed and you have logged into the target site in it."
     )
 
 
-def _instagram_cookies() -> list[dict]:
-    """Load Instagram cookies from the user's Firefox profile."""
+def _browser_cookies(domain_name: str) -> list[dict]:
+    """Load cookies for a domain from the detected browser."""
     import browser_cookie3
-    cookie_file = _find_firefox_cookies()
-    raw = list(browser_cookie3.firefox(cookie_file=cookie_file, domain_name="instagram.com"))
+
+    browser = _BROWSER or "firefox"
+    loader = getattr(browser_cookie3, browser, None)
+    if loader is None:
+        raise RuntimeError(f"browser_cookie3 does not support detected browser: {browser}")
+
+    try:
+        if browser == "firefox":
+            raw = list(loader(cookie_file=_find_firefox_cookies(), domain_name=domain_name))
+        else:
+            raw = list(loader(domain_name=domain_name))
+    except Exception as exc:
+        raise RuntimeError(
+            f"Could not load {domain_name} cookies from {browser}. "
+            f"Make sure you are logged into {domain_name} in that browser."
+        ) from exc
+
+    default_domain = "." + domain_name.lstrip(".")
     return [
-        {"name": c.name, "value": c.value, "domain": ".instagram.com", "path": "/"}
+        {
+            "name": c.name,
+            "value": c.value,
+            "domain": getattr(c, "domain", None) or default_domain,
+            "path": getattr(c, "path", None) or "/",
+        }
         for c in raw
     ]
+
+
+def _instagram_cookies() -> list[dict]:
+    """Load Instagram cookies from the user's detected browser."""
+    return _browser_cookies("instagram.com")
 
 
 # ---------------------------------------------------------------------------
@@ -233,25 +261,97 @@ def _ocr_images(image_urls: list[str]) -> str:
 # Instagram saved collection listing
 # ---------------------------------------------------------------------------
 
-def _list_instagram_collection(url: str) -> list[str]:
-    from scrapling.fetchers import DynamicFetcher
-    cookies = _instagram_cookies()
-    page = DynamicFetcher.fetch(url, headless=True, network_idle=True, cookies=cookies, timeout=20000)
-    links = page.css('a[href*="/p/"]::attr(href)').getall()
-    links += page.css('a[href*="/reel/"]::attr(href)').getall()
+def _dedupe_links(links: list[str], base_url: str) -> list[str]:
     seen: set[str] = set()
     result: list[str] = []
     for link in links:
-        full = "https://www.instagram.com" + link if link.startswith("/") else link
+        link = link.strip()
+        if not link:
+            continue
+        full = urljoin(base_url, link)
         if full not in seen:
             seen.add(full)
             result.append(full)
     return result
 
 
+def _list_dynamic_collection_links(
+    url: str,
+    *,
+    domain_name: str,
+    selectors: list[str],
+    base_url: str,
+    timeout: int = 20000,
+    page_action=None,
+    cookie_loader=None,
+) -> list[str]:
+    from scrapling.fetchers import DynamicFetcher
+    cookies = cookie_loader() if cookie_loader is not None else _browser_cookies(domain_name)
+
+    fetch_options = {
+        "headless": True,
+        "network_idle": True,
+        "cookies": cookies,
+        "timeout": timeout,
+    }
+    if page_action is not None:
+        fetch_options["page_action"] = page_action
+
+    page = DynamicFetcher.fetch(url, **fetch_options)
+    links: list[str] = []
+    for selector in selectors:
+        links += page.css(selector).getall()
+    return _dedupe_links(links, base_url)
+
+
+def _list_instagram_collection(url: str) -> list[str]:
+    return _list_dynamic_collection_links(
+        url,
+        domain_name="instagram.com",
+        selectors=[
+            'a[href*="/p/"]::attr(href)',
+            'a[href*="/reel/"]::attr(href)',
+        ],
+        base_url="https://www.instagram.com",
+        cookie_loader=_instagram_cookies,
+    )
+
+
+def _scroll_collection_page(page) -> None:
+    for _ in range(4):
+        page.mouse.wheel(0, 2500)
+        page.wait_for_timeout(750)
+
+
+def _is_tiktok_saved_page(url: str) -> bool:
+    parsed = urlparse(url)
+    host = parsed.netloc.lower()
+    if not (host == "tiktok.com" or host.endswith(".tiktok.com")):
+        return False
+    segments = {segment for segment in parsed.path.split("/") if segment}
+    return "favorites" in segments or "liked" in segments
+
+
+def _list_tiktok_saved(url: str) -> list[str]:
+    return _list_dynamic_collection_links(
+        url,
+        domain_name="tiktok.com",
+        selectors=['a[href*="/video/"]::attr(href)'],
+        base_url="https://www.tiktok.com",
+        timeout=25000,
+        page_action=_scroll_collection_page,
+    )
+
+
+def _list_tiktok_collection(url: str) -> list[str]:
+    return _list_tiktok_saved(url)
+
+
 def _list_videos_from_page(url: str) -> list[str]:
     if "instagram.com" in url and "/saved/" in url:
         return _list_instagram_collection(url)
+    if _is_tiktok_saved_page(url):
+        return _list_tiktok_saved(url)
     result = subprocess.run(
         _ytdlp("--flat-playlist", "--print", "webpage_url", url),
         capture_output=True, text=True,
@@ -327,10 +427,10 @@ def get_transcript(url: str, lang: str = "en") -> str:
 
 @mcp.tool()
 def get_transcripts_from_page(url: str, lang: str = "en") -> list:
-    """Get all text content from every post in an Instagram saved folder, profile, or playlist.
+    """Get all text content from every post in a saved folder, profile, or playlist.
 
-    Pass an Instagram saved collection URL, a profile/reels page, or any yt-dlp-supported
-    playlist URL. Returns a list of {url, content} dicts.
+    Pass an Instagram saved collection URL, TikTok favorites or liked URL, profile/reels
+    page, or any yt-dlp-supported playlist URL. Returns a list of {url, content} dicts.
     """
     urls = _list_videos_from_page(url)
     if not urls:

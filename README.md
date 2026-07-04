@@ -81,6 +81,17 @@ $ get_transcripts_from_page("https://www.instagram.com/user/saved/my-list/123456
 ]
 ```
 
+For TikTok saved lists:
+```
+$ get_transcripts_from_page("https://www.tiktok.com/@user/favorites")
+
+[
+  { "url": "https://www.tiktok.com/@user/video/123", "content": "[Caption]\n...\n\n[Transcript]\n..." },
+  { "url": "https://www.tiktok.com/@user/video/456", "content": "[Caption]\n...\n\n[Transcript]\n..." },
+  ...
+]
+```
+
 ---
 
 ## Platform support
@@ -90,11 +101,12 @@ $ get_transcripts_from_page("https://www.instagram.com/user/saved/my-list/123456
 | YouTube | no | caption extraction | `get_transcript` |
 | YouTube Shorts | no | caption extraction | `get_transcript` |
 | TikTok | no (public) | yt-dlp + Whisper | `get_transcript` |
+| TikTok Saved / Liked | yes | Scrapling + enumeration | `get_transcripts_from_page` |
 | Instagram Reels | yes | yt-dlp + Whisper | `get_transcript` |
 | Instagram Carousels | yes | Scrapling + OCR | `get_transcript` |
 | Instagram Saved Collections | yes | Scrapling + enumeration | `get_transcripts_from_page` |
 
-Cookies are read automatically from your Firefox profile. No exporting, no pasting.
+Cookies are read automatically from your detected browser profile. No exporting, no pasting.
 
 ---
 

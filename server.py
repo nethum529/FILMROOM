@@ -1,3 +1,4 @@
+# ruff: noqa: E402
 import os
 import sys
 
@@ -22,9 +23,11 @@ if os.path.isdir(_CUDA_COMPAT) and "__REEL_WATCHER_RESTARTED" not in os.environ:
 
 import glob
 import io
+import re
 import shutil
 import subprocess
 import tempfile
+from urllib.parse import quote, urlparse
 
 import ctranslate2
 import requests as _requests
@@ -249,16 +252,75 @@ def _list_instagram_collection(url: str) -> list[str]:
     return result
 
 
-def _list_videos_from_page(url: str) -> list[str]:
-    if "instagram.com" in url and "/saved/" in url:
-        return _list_instagram_collection(url)
+def _dedupe_urls(urls: list[str]) -> list[str]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for url in urls:
+        clean_url = url.strip()
+        if clean_url and clean_url not in seen:
+            seen.add(clean_url)
+            result.append(clean_url)
+    return result
+
+
+def _is_instagram_host(host: str) -> bool:
+    clean_host = host.lower()
+    return clean_host == "instagram.com" or clean_host.endswith(".instagram.com")
+
+
+def _is_instagram_ytdlp_feed(url: str) -> bool:
+    parsed = urlparse(url)
+    path = parsed.path.lower()
+    return (
+        _is_instagram_host(parsed.netloc)
+        and (
+            path.startswith("/explore/")
+            or path.startswith("/reels/audio/")
+        )
+    )
+
+
+def _list_via_ytdlp_playlist(url: str) -> list[str]:
     result = subprocess.run(
         _ytdlp("--flat-playlist", "--print", "webpage_url", url),
         capture_output=True, text=True,
     )
     if result.returncode != 0:
         raise RuntimeError(f"Failed to list videos: {result.stderr[:400]}")
-    return [u.strip() for u in result.stdout.strip().splitlines() if u.strip()]
+    return _dedupe_urls(result.stdout.splitlines())
+
+
+def _list_videos_from_page(url: str) -> list[str]:
+    parsed = urlparse(url)
+    if _is_instagram_host(parsed.netloc) and "/saved/" in parsed.path.lower():
+        return _list_instagram_collection(url)
+    if _is_instagram_ytdlp_feed(url):
+        return _list_via_ytdlp_playlist(url)
+    return _list_via_ytdlp_playlist(url)
+
+
+def _resolve_search_feed_url(query: str, platform: str) -> str:
+    clean_platform = platform.strip().lower()
+    clean_query = query.strip()
+
+    if not clean_query:
+        raise ValueError("query cannot be empty")
+
+    parsed = urlparse(clean_query)
+    if parsed.scheme and parsed.netloc:
+        if not _is_instagram_host(parsed.netloc):
+            raise ValueError("only Instagram feed URLs are supported")
+        return clean_query
+
+    if clean_platform != "instagram":
+        raise ValueError("only Instagram search is supported")
+
+    hashtag = clean_query[1:] if clean_query.startswith("#") else clean_query
+    hashtag = re.sub(r"[^A-Za-z0-9_]+", "", hashtag).lower()
+    if not hashtag:
+        raise ValueError("query must contain a hashtag or keyword")
+
+    return f"https://www.instagram.com/explore/tags/{quote(hashtag)}/"
 
 
 # ---------------------------------------------------------------------------
@@ -327,10 +389,10 @@ def get_transcript(url: str, lang: str = "en") -> str:
 
 @mcp.tool()
 def get_transcripts_from_page(url: str, lang: str = "en") -> list:
-    """Get all text content from every post in an Instagram saved folder, profile, or playlist.
+    """Get all text content from every post in an Instagram feed or playlist.
 
-    Pass an Instagram saved collection URL, a profile/reels page, or any yt-dlp-supported
-    playlist URL. Returns a list of {url, content} dicts.
+    Pass an Instagram saved collection, hashtag, explore, profile/reels page, or any
+    yt-dlp-supported playlist URL. Returns a list of {url, content} dicts.
     """
     urls = _list_videos_from_page(url)
     if not urls:
@@ -343,6 +405,49 @@ def get_transcripts_from_page(url: str, lang: str = "en") -> list:
         except Exception as e:
             content = f"[error: {e}]"
         results.append({"url": video_url, "content": content})
+
+    return results
+
+
+@mcp.tool(name="search")
+def search_feed(
+    query: str,
+    platform: str = "instagram",
+    limit: int = 20,
+    lang: str = "en",
+) -> list:
+    """Find and transcribe public posts from an Instagram hashtag or explore feed.
+
+    Pass a hashtag like #claudeai, a keyword like sourdough bread, or an Instagram
+    explore URL. Returns a list of post dicts with the source feed metadata.
+    """
+    if limit <= 0:
+        return []
+
+    feed_url = _resolve_search_feed_url(query, platform)
+    urls = _list_videos_from_page(feed_url)[:limit]
+    if not urls:
+        return []
+
+    feed_host = urlparse(feed_url).netloc.lower()
+    clean_platform = (
+        "instagram" if _is_instagram_host(feed_host) else platform.strip().lower()
+    )
+    results = []
+    for video_url in urls:
+        try:
+            content = get_transcript(video_url, lang=lang)
+        except Exception as e:
+            content = f"[error: {e}]"
+        results.append(
+            {
+                "url": video_url,
+                "content": content,
+                "query": query,
+                "platform": clean_platform,
+                "feed_url": feed_url,
+            }
+        )
 
     return results
 

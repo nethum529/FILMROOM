@@ -81,6 +81,13 @@ $ get_transcripts_from_page("https://www.instagram.com/user/saved/my-list/123456
 ]
 ```
 
+For YouTube playlists and saved lists:
+```
+$ get_transcripts_from_page("https://www.youtube.com/playlist?list=WL")
+$ get_transcripts_from_page("https://www.youtube.com/playlist?list=LL")
+$ get_transcripts_from_page("https://www.youtube.com/playlist?list=PLcustom")
+```
+
 ---
 
 ## Platform support
@@ -89,6 +96,7 @@ $ get_transcripts_from_page("https://www.instagram.com/user/saved/my-list/123456
 |---|---|---|---|
 | YouTube | no | caption extraction | `get_transcript` |
 | YouTube Shorts | no | caption extraction | `get_transcript` |
+| YouTube Playlists | yes for private lists | yt-dlp playlist enumeration | `get_transcripts_from_page` |
 | TikTok | no (public) | yt-dlp + Whisper | `get_transcript` |
 | Instagram Reels | yes | yt-dlp + Whisper | `get_transcript` |
 | Instagram Carousels | yes | Scrapling + OCR | `get_transcript` |

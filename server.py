@@ -25,6 +25,7 @@ import io
 import shutil
 import subprocess
 import tempfile
+from urllib.parse import parse_qs, urlparse
 
 import ctranslate2
 import requests as _requests
@@ -249,6 +250,27 @@ def _list_instagram_collection(url: str) -> list[str]:
     return result
 
 
+def _is_youtube_playlist_url(url: str) -> bool:
+    parsed = urlparse(url)
+    host = parsed.netloc.lower().split(":")[0]
+    youtube_hosts = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"}
+    return (
+        host in youtube_hosts
+        and parsed.path.rstrip("/") == "/playlist"
+        and "list" in parse_qs(parsed.query)
+    )
+
+
+def _empty_youtube_playlist_error(url: str) -> RuntimeError:
+    list_id = parse_qs(urlparse(url).query).get("list", [""])[0]
+    label = {"WL": "Watch Later", "LL": "Liked Videos"}.get(list_id, "playlist")
+    browser_hint = f" ({_BROWSER})" if _BROWSER else ""
+    return RuntimeError(
+        f"No videos found in YouTube {label}. "
+        f"If it is private, log into your browser{browser_hint} so yt-dlp can read cookies."
+    )
+
+
 def _list_videos_from_page(url: str) -> list[str]:
     if "instagram.com" in url and "/saved/" in url:
         return _list_instagram_collection(url)
@@ -258,7 +280,10 @@ def _list_videos_from_page(url: str) -> list[str]:
     )
     if result.returncode != 0:
         raise RuntimeError(f"Failed to list videos: {result.stderr[:400]}")
-    return [u.strip() for u in result.stdout.strip().splitlines() if u.strip()]
+    urls = [u.strip() for u in result.stdout.strip().splitlines() if u.strip()]
+    if not urls and _is_youtube_playlist_url(url):
+        raise _empty_youtube_playlist_error(url)
+    return urls
 
 
 # ---------------------------------------------------------------------------

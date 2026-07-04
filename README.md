@@ -81,6 +81,14 @@ $ get_transcripts_from_page("https://www.instagram.com/user/saved/my-list/123456
 ]
 ```
 
+Health check:
+```
+$ check_ytdlp_version()
+{ "installed": "2026.06.01", "latest": "2026.06.10", "stale": true, "warning": "Run: pip install -U yt-dlp" }
+```
+
+The server also runs this check on startup and prints a non-fatal warning when installed yt-dlp extractors are more than seven days behind PyPI.
+
 ---
 
 ## Platform support

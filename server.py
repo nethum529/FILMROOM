@@ -22,9 +22,13 @@ if os.path.isdir(_CUDA_COMPAT) and "__REEL_WATCHER_RESTARTED" not in os.environ:
 
 import glob
 import io
+import json
 import shutil
 import subprocess
 import tempfile
+import threading
+import urllib.request
+from datetime import date
 
 import ctranslate2
 import requests as _requests
@@ -40,6 +44,91 @@ mcp = FastMCP("reel-watcher")
 _DEVICE = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
 _COMPUTE_TYPE = "float16" if _DEVICE == "cuda" else "int8"
 _WHISPER_MODEL = "small" if _DEVICE == "cuda" else "base"
+_YTDLP_STALE_DAYS = 7
+
+
+# ---------------------------------------------------------------------------
+# yt-dlp health check
+# ---------------------------------------------------------------------------
+
+def _parse_ytdlp_version_date(version: str) -> date | None:
+    parts = version.strip().split(".")
+    if len(parts) < 3:
+        return None
+    try:
+        return date(int(parts[0]), int(parts[1]), int(parts[2]))
+    except ValueError:
+        return None
+
+
+def _format_ytdlp_warning(installed: str, latest: str) -> str:
+    return (
+        f"[reel-watcher] yt-dlp {installed} is outdated (latest: {latest}). "
+        "Extractors may be stale. Run: pip install -U yt-dlp"
+    )
+
+
+def _check_ytdlp_version(warn: bool = True) -> dict:
+    """Best-effort yt-dlp freshness check against PyPI."""
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "yt_dlp", "--version"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(result.stderr.strip() or "yt-dlp version check failed")
+
+        installed = result.stdout.strip()
+        if not installed:
+            raise RuntimeError("yt-dlp version output was empty")
+
+        with urllib.request.urlopen("https://pypi.org/pypi/yt-dlp/json", timeout=3) as response:
+            latest = json.loads(response.read())["info"]["version"]
+
+        installed_date = _parse_ytdlp_version_date(installed)
+        latest_date = _parse_ytdlp_version_date(latest)
+        days_outdated = (
+            (latest_date - installed_date).days
+            if installed_date is not None and latest_date is not None
+            else None
+        )
+        outdated = installed != latest and (days_outdated is None or days_outdated > 0)
+        stale = days_outdated is not None and days_outdated > _YTDLP_STALE_DAYS
+        warning = _format_ytdlp_warning(installed, latest) if stale else ""
+
+        if warn and warning:
+            print(warning, file=sys.stderr)
+
+        return {
+            "installed": installed,
+            "latest": latest,
+            "outdated": outdated,
+            "stale": stale,
+            "days_outdated": days_outdated,
+            "warning": warning,
+            "error": "",
+        }
+    except Exception as exc:
+        return {
+            "installed": "",
+            "latest": "",
+            "outdated": False,
+            "stale": False,
+            "days_outdated": None,
+            "warning": "",
+            "error": str(exc),
+        }
+
+
+def _start_ytdlp_version_check() -> None:
+    if os.environ.get("REEL_WATCHER_SKIP_YTDLP_VERSION_CHECK") == "1":
+        return
+    threading.Thread(target=_check_ytdlp_version, daemon=True).start()
+
+
+_start_ytdlp_version_check()
 
 
 # ---------------------------------------------------------------------------
@@ -273,6 +362,12 @@ def _source_from_url(url: str) -> str:
     if "youtube.com" in url or "youtu.be" in url:
         return "youtube"
     return ""
+
+
+@mcp.tool()
+def check_ytdlp_version() -> dict:
+    """Check whether the installed yt-dlp release is stale."""
+    return _check_ytdlp_version(warn=False)
 
 
 @mcp.tool()

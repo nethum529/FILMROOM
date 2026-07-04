@@ -23,8 +23,11 @@ if os.path.isdir(_CUDA_COMPAT) and "__REEL_WATCHER_RESTARTED" not in os.environ:
 import glob
 import io
 import shutil
+import sqlite3
 import subprocess
 import tempfile
+import time
+import warnings
 
 import ctranslate2
 import requests as _requests
@@ -40,6 +43,41 @@ mcp = FastMCP("reel-watcher")
 _DEVICE = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
 _COMPUTE_TYPE = "float16" if _DEVICE == "cuda" else "int8"
 _WHISPER_MODEL = "small" if _DEVICE == "cuda" else "base"
+_SESSION_COOKIE_MAX_AGE_DAYS = 30
+
+
+class SessionCookieWarning(UserWarning):
+    """Warning raised when a browser session cookie is probably stale."""
+
+
+class SessionCookieError(RuntimeError):
+    """Structured error for expired or missing browser session cookies."""
+
+    def __init__(
+        self,
+        *,
+        platform: str,
+        reason: str,
+        action: str,
+        cookie_age_days: int | None = None,
+        stderr: str = "",
+    ) -> None:
+        self.details = {
+            "code": "session_cookie_expired",
+            "platform": platform,
+            "reason": reason,
+            "action": action,
+        }
+        if cookie_age_days is not None:
+            self.details["cookie_age_days"] = cookie_age_days
+        if stderr:
+            self.details["yt_dlp_stderr"] = stderr[:400]
+
+        message = (
+            f"{platform.title()} session cookie problem: {reason}. "
+            f"{action}"
+        )
+        super().__init__(message)
 
 
 # ---------------------------------------------------------------------------
@@ -86,15 +124,259 @@ def _find_firefox_cookies() -> str:
     )
 
 
-def _instagram_cookies() -> list[dict]:
-    """Load Instagram cookies from the user's Firefox profile."""
+def _cookie_value(cookie, attr: str, default=None):
+    if isinstance(cookie, dict):
+        return cookie.get(attr, default)
+    return getattr(cookie, attr, default)
+
+
+def _cookie_timestamp(value) -> float | None:
+    if value in (None, ""):
+        return None
+    try:
+        timestamp = float(value)
+    except (TypeError, ValueError):
+        return None
+
+    if timestamp > 10_000_000_000_000:
+        return timestamp / 1_000_000
+    if timestamp > 10_000_000_000:
+        return timestamp / 1000
+    return timestamp
+
+
+def _cookie_created_at(cookie) -> float | None:
+    for attr in ("created_at", "creation_time", "creationTime", "creation_utc"):
+        timestamp = _cookie_timestamp(_cookie_value(cookie, attr))
+        if timestamp is not None:
+            return timestamp
+
+    rest = _cookie_value(cookie, "_rest", None)
+    if isinstance(rest, dict):
+        for attr in ("created_at", "creation_time", "creationTime", "creation_utc"):
+            timestamp = _cookie_timestamp(rest.get(attr))
+            if timestamp is not None:
+                return timestamp
+
+    return None
+
+
+def _cookie_to_scrapling(cookie, domain: str) -> dict:
+    payload = {
+        "name": _cookie_value(cookie, "name", ""),
+        "value": _cookie_value(cookie, "value", ""),
+        "domain": domain,
+        "path": _cookie_value(cookie, "path", "/") or "/",
+    }
+
+    expires = _cookie_timestamp(_cookie_value(cookie, "expires"))
+    if expires is not None:
+        payload["expires"] = expires
+
+    created_at = _cookie_created_at(cookie)
+    if created_at is not None:
+        payload["created_at"] = created_at
+
+    return payload
+
+
+def _firefox_cookie_metadata(cookie_file: str, domain_name: str) -> dict[tuple[str, str, str], dict]:
+    metadata: dict[tuple[str, str, str], dict] = {}
+    try:
+        with sqlite3.connect(f"file:{cookie_file}?mode=ro", uri=True) as con:
+            rows = con.execute(
+                """
+                select host, path, name, expiry, creationTime
+                from moz_cookies
+                where host like ?
+                """,
+                (f"%{domain_name}%",),
+            ).fetchall()
+    except sqlite3.DatabaseError:
+        return metadata
+
+    for host, path, name, expiry, creation_time in rows:
+        details = {}
+        expires = _cookie_timestamp(expiry)
+        if expires is not None:
+            details["expires"] = expires
+        created_at = _cookie_timestamp(creation_time)
+        if created_at is not None:
+            details["created_at"] = created_at
+        metadata[(host, path, name)] = details
+
+    return metadata
+
+
+def _firefox_cookies_for_domain(domain_name: str, cookie_domain: str) -> list[dict]:
     import browser_cookie3
     cookie_file = _find_firefox_cookies()
-    raw = list(browser_cookie3.firefox(cookie_file=cookie_file, domain_name="instagram.com"))
-    return [
-        {"name": c.name, "value": c.value, "domain": ".instagram.com", "path": "/"}
-        for c in raw
-    ]
+    raw = list(browser_cookie3.firefox(cookie_file=cookie_file, domain_name=domain_name))
+    metadata = _firefox_cookie_metadata(cookie_file, domain_name)
+
+    cookies = []
+    for cookie in raw:
+        payload = _cookie_to_scrapling(cookie, cookie_domain)
+        details = metadata.get(
+            (
+                _cookie_value(cookie, "domain", ""),
+                _cookie_value(cookie, "path", "/") or "/",
+                _cookie_value(cookie, "name", ""),
+            ),
+            {},
+        )
+        payload.update(details)
+        cookies.append(payload)
+
+    return cookies
+
+
+def _instagram_cookies() -> list[dict]:
+    """Load Instagram cookies from the user's Firefox profile."""
+    return _firefox_cookies_for_domain("instagram.com", ".instagram.com")
+
+
+def _tiktok_cookies() -> list[dict]:
+    """Load TikTok cookies from the user's Firefox profile."""
+    return _firefox_cookies_for_domain("tiktok.com", ".tiktok.com")
+
+
+def _session_cookie_names(platform: str) -> tuple[str, ...]:
+    if platform == "instagram":
+        return ("sessionid",)
+    if platform == "tiktok":
+        return ("sessionid", "sessionid_ss", "sid_tt")
+    return ("sessionid",)
+
+
+def _refresh_session_action(platform: str) -> str:
+    host = "instagram.com" if platform == "instagram" else "tiktok.com"
+    return (
+        f"Open Firefox, go to {host}, log in again if needed, "
+        "then retry this request."
+    )
+
+
+def _invisible_authenticated_content_reason(platform: str) -> str:
+    return (
+        f"no authenticated {platform.title()} content was visible with the "
+        "current browser cookies; this usually means the session has expired"
+    )
+
+
+def _find_session_cookie(platform: str, cookies: list[dict]) -> dict | None:
+    names = set(_session_cookie_names(platform))
+    return next((c for c in cookies if c.get("name") in names and c.get("value")), None)
+
+
+def _validate_session_cookies(
+    platform: str,
+    cookies: list[dict],
+    *,
+    now: float | None = None,
+) -> None:
+    now = time.time() if now is None else now
+    action = _refresh_session_action(platform)
+    session_cookie = _find_session_cookie(platform, cookies)
+
+    if session_cookie is None:
+        expected = ", ".join(_session_cookie_names(platform))
+        raise SessionCookieError(
+            platform=platform,
+            reason=f"missing required cookie ({expected})",
+            action=action,
+        )
+
+    expires = _cookie_timestamp(session_cookie.get("expires"))
+    if expires is not None and expires <= now:
+        raise SessionCookieError(
+            platform=platform,
+            reason="the browser session cookie is expired",
+            action=action,
+        )
+
+    created_at = _cookie_timestamp(session_cookie.get("created_at"))
+    if created_at is None:
+        return
+
+    age_days = int((now - created_at) // 86400)
+    if age_days > _SESSION_COOKIE_MAX_AGE_DAYS:
+        warnings.warn(
+            (
+                f"{platform.title()} session cookie is {age_days} days old. "
+                f"{action}"
+            ),
+            SessionCookieWarning,
+            stacklevel=2,
+        )
+
+
+def _validate_instagram_session(cookies: list[dict]) -> None:
+    _validate_session_cookies("instagram", cookies)
+
+
+def _validate_tiktok_session(cookies: list[dict]) -> None:
+    _validate_session_cookies("tiktok", cookies)
+
+
+def _yt_dlp_auth_failure(stderr: str) -> bool:
+    lowered = stderr.lower()
+    markers = (
+        "http error 401",
+        "http error 403",
+        "unauthorized",
+        "forbidden",
+        "login required",
+        "login_required",
+        "sign in",
+        "not logged in",
+        "cookies",
+        "private",
+    )
+    return any(marker in lowered for marker in markers)
+
+
+def _raise_session_error_from_ytdlp(platform: str, stderr: str) -> None:
+    if not _yt_dlp_auth_failure(stderr):
+        return
+
+    cookie_loader = _instagram_cookies if platform == "instagram" else _tiktok_cookies
+    validator = _validate_instagram_session if platform == "instagram" else _validate_tiktok_session
+    try:
+        cookies = cookie_loader()
+        validator(cookies)
+    except SessionCookieError as exc:
+        exc.details["yt_dlp_stderr"] = stderr[:400]
+        raise exc
+    except Exception as exc:
+        raise SessionCookieError(
+            platform=platform,
+            reason=f"could not validate browser cookies ({exc})",
+            action=_refresh_session_action(platform),
+            stderr=stderr,
+        ) from exc
+
+    raise SessionCookieError(
+        platform=platform,
+        reason="yt-dlp reported an authentication failure",
+        action=_refresh_session_action(platform),
+        stderr=stderr,
+    )
+
+
+def _platform_from_auth_url(url: str) -> str | None:
+    if "instagram.com" in url:
+        return "instagram"
+    if "tiktok.com" in url:
+        return "tiktok"
+    return None
+
+
+def _raise_session_error_if_auth_failure(url: str, stderr: str) -> None:
+    platform = _platform_from_auth_url(url)
+    if platform is not None:
+        _raise_session_error_from_ytdlp(platform, stderr)
+
 
 
 # ---------------------------------------------------------------------------
@@ -147,6 +429,8 @@ def _get_caption(url: str) -> str:
         _ytdlp("--print", "description", url),
         capture_output=True, text=True,
     )
+    if result.returncode != 0:
+        _raise_session_error_if_auth_failure(url, result.stderr)
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
@@ -179,6 +463,7 @@ def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
     )
 
     if result.returncode != 0:
+        _raise_session_error_if_auth_failure(url, result.stderr)
         return "", "No video formats found" in result.stderr
 
     audio_files = glob.glob(os.path.join(tmp, "audio.*"))
@@ -198,9 +483,17 @@ def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
 def _get_carousel_image_urls(url: str) -> list[str]:
     from scrapling.fetchers import DynamicFetcher
     cookies = _instagram_cookies()
+    _validate_instagram_session(cookies)
     page = DynamicFetcher.fetch(url, headless=True, network_idle=True, cookies=cookies, timeout=20000)
     imgs = page.css('img[src*="t51.82787-15"]::attr(src)').getall()
-    return list(dict.fromkeys(imgs))
+    image_urls = list(dict.fromkeys(imgs))
+    if not image_urls:
+        raise SessionCookieError(
+            platform="instagram",
+            reason=_invisible_authenticated_content_reason("instagram"),
+            action=_refresh_session_action("instagram"),
+        )
+    return image_urls
 
 
 def _preprocess_for_ocr(img):
@@ -236,6 +529,7 @@ def _ocr_images(image_urls: list[str]) -> str:
 def _list_instagram_collection(url: str) -> list[str]:
     from scrapling.fetchers import DynamicFetcher
     cookies = _instagram_cookies()
+    _validate_instagram_session(cookies)
     page = DynamicFetcher.fetch(url, headless=True, network_idle=True, cookies=cookies, timeout=20000)
     links = page.css('a[href*="/p/"]::attr(href)').getall()
     links += page.css('a[href*="/reel/"]::attr(href)').getall()
@@ -246,6 +540,12 @@ def _list_instagram_collection(url: str) -> list[str]:
         if full not in seen:
             seen.add(full)
             result.append(full)
+    if not result:
+        raise SessionCookieError(
+            platform="instagram",
+            reason=_invisible_authenticated_content_reason("instagram"),
+            action=_refresh_session_action("instagram"),
+        )
     return result
 
 
@@ -257,6 +557,7 @@ def _list_videos_from_page(url: str) -> list[str]:
         capture_output=True, text=True,
     )
     if result.returncode != 0:
+        _raise_session_error_if_auth_failure(url, result.stderr)
         raise RuntimeError(f"Failed to list videos: {result.stderr[:400]}")
     return [u.strip() for u in result.stdout.strip().splitlines() if u.strip()]
 

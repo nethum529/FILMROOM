@@ -25,6 +25,7 @@ def get_connection() -> sqlite3.Connection:
             caption TEXT,
             transcript TEXT,
             slides TEXT,
+            comments TEXT,
             content TEXT NOT NULL,
             creator TEXT,
             posted_at TEXT,
@@ -35,6 +36,12 @@ def get_connection() -> sqlite3.Connection:
         )
         """
     )
+    columns = {
+        row["name"]
+        for row in conn.execute("PRAGMA table_info(transcripts)").fetchall()
+    }
+    if "comments" not in columns:
+        conn.execute("ALTER TABLE transcripts ADD COLUMN comments TEXT")
     conn.commit()
     return conn
 
@@ -49,6 +56,7 @@ def _row_to_post(row: sqlite3.Row) -> dict:
         "caption": post["caption"],
         "transcript": post["transcript"],
         "slides": post["slides"],
+        "comments": post["comments"],
         "content": post["content"],
         "creator": post["creator"],
         "posted_at": post["posted_at"],
@@ -81,6 +89,7 @@ def cache_set(
     caption="",
     transcript="",
     slides="",
+    comments=None,
     id="",
     source="",
     creator="",
@@ -94,15 +103,16 @@ def cache_set(
         conn.execute(
             """
             INSERT INTO transcripts (
-                url, id, source, caption, transcript, slides, content, creator,
+                url, id, source, caption, transcript, slides, comments, content, creator,
                 posted_at, view_count, tags, fetched_at, ttl_days
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(url) DO UPDATE SET
                 id = excluded.id,
                 source = excluded.source,
                 caption = excluded.caption,
                 transcript = excluded.transcript,
                 slides = excluded.slides,
+                comments = excluded.comments,
                 content = excluded.content,
                 creator = excluded.creator,
                 posted_at = excluded.posted_at,
@@ -118,6 +128,7 @@ def cache_set(
                 caption,
                 transcript,
                 slides,
+                comments,
                 content,
                 creator,
                 posted_at,

@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 
 import cache
 import wiki_export
@@ -17,6 +16,7 @@ def test_export_wiki_data_writes_cache_posts(monkeypatch, tmp_path):
         caption="caption one",
         transcript="transcript one",
         slides="slides one",
+        comments="comments one",
         content="content one",
         creator="creator one",
         posted_at="2026-06-27",
@@ -52,6 +52,7 @@ def test_export_wiki_data_writes_cache_posts(monkeypatch, tmp_path):
         "caption",
         "transcript",
         "slides",
+        "comments",
         "content",
         "creator",
         "posted_at",

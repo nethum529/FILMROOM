@@ -27,6 +27,7 @@ def test_cache_set_then_get_returns_post_dict(temp_cache):
         caption="caption",
         transcript="transcript",
         slides="slides",
+        comments="comments",
         content="content",
         creator="creator",
         posted_at="2026-06-27",
@@ -42,6 +43,7 @@ def test_cache_set_then_get_returns_post_dict(temp_cache):
     assert post["caption"] == "caption"
     assert post["transcript"] == "transcript"
     assert post["slides"] == "slides"
+    assert post["comments"] == "comments"
     assert post["content"] == "content"
     assert post["creator"] == "creator"
     assert post["posted_at"] == "2026-06-27"
@@ -76,6 +78,43 @@ def test_cache_set_upserts_and_overwrites_existing_row(temp_cache):
 
     assert post["content"] == "new"
     assert post["caption"] == "new caption"
+
+
+def test_cache_get_migrates_existing_database_without_comments_column(temp_cache):
+    url = "https://example.com/old-schema"
+    with sqlite3.connect(temp_cache) as conn:
+        conn.execute(
+            """
+            CREATE TABLE transcripts (
+                url TEXT PRIMARY KEY,
+                id TEXT,
+                source TEXT,
+                caption TEXT,
+                transcript TEXT,
+                slides TEXT,
+                content TEXT NOT NULL,
+                creator TEXT,
+                posted_at TEXT,
+                view_count INTEGER,
+                tags TEXT,
+                fetched_at INTEGER NOT NULL,
+                ttl_days INTEGER DEFAULT 30
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO transcripts (
+                url, content, tags, fetched_at, ttl_days
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (url, "old content", "[]", int(time.time()), 30),
+        )
+
+    post = cache.cache_get(url)
+
+    assert post["content"] == "old content"
+    assert post["comments"] is None
 
 
 def test_cache_tags_round_trip_as_list(temp_cache):

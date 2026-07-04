@@ -1,6 +1,8 @@
 import os
 import sys
 
+# ruff: noqa: E402
+
 # LD_LIBRARY_PATH must be present when the process starts — os.environ changes
 # after startup don't affect the dynamic linker's search path cache.
 # If the CUDA 13-only compat dir exists and we haven't restarted yet, re-exec
@@ -22,6 +24,7 @@ if os.path.isdir(_CUDA_COMPAT) and "__REEL_WATCHER_RESTARTED" not in os.environ:
 
 import glob
 import io
+import json
 import shutil
 import subprocess
 import tempfile
@@ -40,6 +43,7 @@ mcp = FastMCP("reel-watcher")
 _DEVICE = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
 _COMPUTE_TYPE = "float16" if _DEVICE == "cuda" else "int8"
 _WHISPER_MODEL = "small" if _DEVICE == "cuda" else "base"
+_NO_CONTENT = "[no content extracted]"
 
 
 # ---------------------------------------------------------------------------
@@ -148,6 +152,56 @@ def _get_caption(url: str) -> str:
         capture_output=True, text=True,
     )
     return result.stdout.strip() if result.returncode == 0 else ""
+
+
+# ---------------------------------------------------------------------------
+# Comments
+# ---------------------------------------------------------------------------
+
+def _get_comments(url: str, tmp: str) -> str:
+    subprocess.run(
+        _ytdlp(
+            "--write-comments",
+            "--write-info-json",
+            "--skip-download",
+            "--output",
+            os.path.join(tmp, "%(id)s"),
+            url,
+        ),
+        capture_output=True,
+        text=True,
+    )
+
+    info_files = sorted(glob.glob(os.path.join(tmp, "*.info.json")))
+    if not info_files:
+        return ""
+
+    try:
+        with open(info_files[0], encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return ""
+
+    comments = data.get("comments", [])
+    if not isinstance(comments, list):
+        return ""
+
+    relevant: list[str] = []
+    seen: set[str] = set()
+    for comment in comments:
+        if not isinstance(comment, dict):
+            continue
+        if not (comment.get("author_is_uploader") or comment.get("is_pinned")):
+            continue
+        text = comment.get("text")
+        if not isinstance(text, str):
+            continue
+        text = text.strip()
+        if text and text not in seen:
+            relevant.append(text)
+            seen.add(text)
+
+    return "\n\n".join(relevant)
 
 
 # ---------------------------------------------------------------------------
@@ -275,12 +329,44 @@ def _source_from_url(url: str) -> str:
     return ""
 
 
+def _compose_content(
+    caption: str = "",
+    transcript: str = "",
+    slides: str = "",
+    comments: str = "",
+    *,
+    fallback: str = "",
+) -> str:
+    base_parts: list[str] = []
+    if caption:
+        base_parts.append(f"[Caption]\n{caption}")
+    if transcript and transcript.strip() != "[no speech detected]":
+        base_parts.append(f"[Transcript]\n{transcript}")
+    if slides:
+        base_parts.append(f"[Slides]\n{slides}")
+    fallback_used = False
+    if not base_parts and fallback and fallback != _NO_CONTENT:
+        base_parts.append(fallback)
+        fallback_used = True
+    if comments:
+        if caption:
+            base_parts.insert(1, f"[Comments]\n{comments}")
+        elif base_parts and not fallback_used:
+            base_parts.insert(0, f"[Comments]\n{comments}")
+        else:
+            base_parts.append(f"[Comments]\n{comments}")
+    if base_parts:
+        return "\n\n".join(base_parts)
+    return _NO_CONTENT
+
+
 @mcp.tool()
-def get_transcript(url: str, lang: str = "en") -> str:
+def get_transcript(url: str, lang: str = "en", include_comments: bool = False) -> str:
     """Get all text content from a short-form video or image carousel URL.
 
     Returns a structured string containing any combination of:
     - [Caption]: the post caption written by the creator
+    - [Comments]: pinned comments and comments written by the creator
     - [Transcript]: speech-to-text from video audio (GPU-accelerated via Whisper)
     - [Slides]: OCR text from image carousel slides
 
@@ -288,29 +374,58 @@ def get_transcript(url: str, lang: str = "en") -> str:
     """
     hit = cache.cache_get(url)
     if hit:
-        return hit["content"]
-
-    parts: list[str] = []
+        if include_comments and hit.get("comments") is None:
+            with tempfile.TemporaryDirectory() as tmp:
+                comments = _get_comments(url, tmp)
+            content = _compose_content(
+                hit.get("caption") or "",
+                hit.get("transcript") or "",
+                hit.get("slides") or "",
+                comments,
+                fallback=hit["content"],
+            )
+            cache.cache_set(
+                url,
+                content=content,
+                caption=hit.get("caption") or "",
+                transcript=hit.get("transcript") or "",
+                slides=hit.get("slides") or "",
+                comments=comments,
+                id=hit.get("id") or "",
+                source=hit.get("source") or _source_from_url(url),
+                creator=hit.get("creator") or "",
+                posted_at=hit.get("posted_at"),
+                view_count=hit.get("view_count"),
+                tags=tagging.auto_tag(content),
+            )
+            return content
+        cached_comments = (hit.get("comments") or "") if include_comments else ""
+        return _compose_content(
+            hit.get("caption") or "",
+            hit.get("transcript") or "",
+            hit.get("slides") or "",
+            cached_comments,
+            fallback=hit["content"],
+        )
 
     caption = _get_caption(url)
-    if caption:
-        parts.append(f"[Caption]\n{caption}")
 
     ocr_text = ""
     with tempfile.TemporaryDirectory() as tmp:
         transcript, is_carousel = _get_video_transcript(url, lang, tmp)
 
-    if transcript and transcript.strip() != "[no speech detected]":
-        parts.append(f"[Transcript]\n{transcript}")
-    elif is_carousel:
+    if (not transcript or transcript.strip() == "[no speech detected]") and is_carousel:
         image_urls = _get_carousel_image_urls(url)
         if image_urls:
             ocr_text = _ocr_images(image_urls)
-            if ocr_text:
-                parts.append(f"[Slides]\n{ocr_text}")
 
-    content = "\n\n".join(parts) or "[no content extracted]"
-    if content != "[no content extracted]":
+    comments = None
+    if include_comments:
+        with tempfile.TemporaryDirectory() as tmp:
+            comments = _get_comments(url, tmp)
+
+    content = _compose_content(caption, transcript, ocr_text, comments or "")
+    if content != _NO_CONTENT:
         tags = tagging.auto_tag(content)
         cache.cache_set(
             url,
@@ -318,6 +433,7 @@ def get_transcript(url: str, lang: str = "en") -> str:
             caption=caption,
             transcript=transcript,
             slides=ocr_text,
+            comments=comments,
             source=_source_from_url(url),
             tags=tags,
         )
@@ -326,7 +442,7 @@ def get_transcript(url: str, lang: str = "en") -> str:
 
 
 @mcp.tool()
-def get_transcripts_from_page(url: str, lang: str = "en") -> list:
+def get_transcripts_from_page(url: str, lang: str = "en", include_comments: bool = False) -> list:
     """Get all text content from every post in an Instagram saved folder, profile, or playlist.
 
     Pass an Instagram saved collection URL, a profile/reels page, or any yt-dlp-supported
@@ -339,7 +455,7 @@ def get_transcripts_from_page(url: str, lang: str = "en") -> list:
     results = []
     for video_url in urls:
         try:
-            content = get_transcript(video_url, lang=lang)
+            content = get_transcript(video_url, lang=lang, include_comments=include_comments)
         except Exception as e:
             content = f"[error: {e}]"
         results.append({"url": video_url, "content": content})

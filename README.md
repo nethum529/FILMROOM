@@ -48,6 +48,7 @@ An MCP server that reads YouTube, TikTok, Instagram Reels, carousels, and saved 
                                             ▼
                                ┌────────────────────────┐
                                │  [Caption]             │
+                               │  [Comments] (opt-in)  │
                                │  [Transcript]          │
                                │  [Slides]              │
                                └────────────────────────┘
@@ -63,12 +64,18 @@ $ get_transcript("https://www.instagram.com/p/DZ4_iqYN_vD/")
 [Caption]
 28 qualified meetings with business owners every month
 
+[Comments]
+Full prompt and links are pinned here:
+https://example.com/framework
+
 [Transcript]
 I'm using Claude and cold email to give my life meaning, you know,
 and that's not an easy thing to do. I'm getting more meetings booked
 than I can imagine. It's the same process I use at a consulting firm
 that I was working at as a 22-year-old on a six-figure salary...
 ```
+
+Pass `include_comments=True` to include pinned comments and comments written by the creator.
 
 For saved collections:
 ```

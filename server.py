@@ -20,26 +20,28 @@ if os.path.isdir(_CUDA_COMPAT) and "__REEL_WATCHER_RESTARTED" not in os.environ:
     }
     os.execve(sys.executable, [sys.executable] + sys.argv, _env)
 
-import glob
-import io
-import shutil
-import subprocess
-import tempfile
+import glob  # noqa: E402
+import io  # noqa: E402
+import re  # noqa: E402
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+import tempfile  # noqa: E402
 
-import ctranslate2
-import requests as _requests
-from mcp.server.fastmcp import FastMCP
+import ctranslate2  # noqa: E402
+import requests as _requests  # noqa: E402
+from mcp.server.fastmcp import FastMCP  # noqa: E402
 
-import cache
-import search
-import tagging
-import wiki_export
+import cache  # noqa: E402
+import search  # noqa: E402
+import tagging  # noqa: E402
+import wiki_export  # noqa: E402
 
 mcp = FastMCP("reel-watcher")
 
 _DEVICE = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
 _COMPUTE_TYPE = "float16" if _DEVICE == "cuda" else "int8"
 _WHISPER_MODEL = "small" if _DEVICE == "cuda" else "base"
+_EXCESSIVE_FILLER_REPETITIONS = 8
 
 
 # ---------------------------------------------------------------------------
@@ -138,6 +140,159 @@ def _clean_srt(content: str) -> str:
     return " ".join(result)
 
 
+def _strip_duplicate_sentences(text: str) -> str:
+    parts = re.split(r"([.!?]+)(\s+|$)", text)
+    seen: set[str] = set()
+    result: list[str] = []
+
+    i = 0
+    while i < len(parts):
+        sentence = parts[i].strip()
+        punctuation = parts[i + 1] if i + 1 < len(parts) else ""
+        spacing = parts[i + 2] if i + 2 < len(parts) else ""
+        i += 3
+
+        if not sentence:
+            continue
+
+        key = re.sub(r"\s+", " ", sentence.lower())
+        if key in seen:
+            continue
+
+        seen.add(key)
+        result.append(sentence + punctuation + spacing)
+
+    return "".join(result).strip() if result else text.strip()
+
+
+def _collapse_repeated_fillers(text: str) -> str:
+    adjacent_fillers = [
+        "you know",
+        "i mean",
+        "basically",
+        "literally",
+        "right",
+        "um",
+        "uh",
+    ]
+    sentence_fillers = [
+        "you know",
+        "basically",
+        "um",
+        "uh",
+    ]
+    repeated_fillers = adjacent_fillers + ["like"]
+
+    for filler in repeated_fillers:
+        pattern = rf"(?:\b{re.escape(filler)}\b[\s,]*){{2,}}"
+
+        def replace_repeated(match: re.Match) -> str:
+            first = re.search(rf"\b{re.escape(filler)}\b", match.group(0), re.IGNORECASE)
+            return (first.group(0) if first else filler) + " "
+
+        text = re.sub(pattern, replace_repeated, text, flags=re.IGNORECASE)
+
+    sentence_parts = re.split(r"([.!?]+(?:\s+|$))", text)
+    cleaned: list[str] = []
+
+    for part in sentence_parts:
+        if not part or re.fullmatch(r"[.!?]+(?:\s+|$)", part):
+            cleaned.append(part)
+            continue
+
+        seen: set[str] = set()
+
+        def replace_filler(match: re.Match) -> str:
+            filler = re.sub(r"\s+", " ", match.group(1).lower()).strip()
+            if filler in seen:
+                return ""
+            seen.add(filler)
+            return re.sub(r"\s+", " ", match.group(1).strip()) + " "
+
+        pattern = r"\b(" + "|".join(re.escape(f) for f in sentence_fillers) + r")\b[\s,]*"
+        part = re.sub(pattern, replace_filler, part, flags=re.IGNORECASE)
+        for filler, high_frequency_pattern in [
+            ("right", r"(^|[,;:]\s+)(right)\b[\s,]*"),
+            ("like", r"(^|[,;:]\s+)(like)\b,\s*"),
+        ]:
+            if (
+                len(re.findall(high_frequency_pattern, part, flags=re.IGNORECASE))
+                < _EXCESSIVE_FILLER_REPETITIONS
+            ):
+                continue
+
+            seen_high_frequency: set[str] = set()
+
+            def replace_high_frequency_filler(match: re.Match) -> str:
+                prefix = match.group(1)
+                filler = match.group(2).lower()
+                if filler in seen_high_frequency:
+                    return prefix
+                seen_high_frequency.add(filler)
+                return prefix + match.group(2) + " "
+
+            part = re.sub(
+                high_frequency_pattern,
+                replace_high_frequency_filler,
+                part,
+                flags=re.IGNORECASE,
+            )
+        cleaned.append(part)
+
+    return "".join(cleaned)
+
+
+def _collapse_trailing_word_repetition(text: str) -> str:
+    sentence_parts = re.split(r"([.!?]+(?:\s+|$))", text)
+    cleaned: list[str] = []
+
+    for part in sentence_parts:
+        if not part or re.fullmatch(r"[.!?]+(?:\s+|$)", part):
+            cleaned.append(part)
+            continue
+
+        cleaned.append(
+            re.sub(
+                r"\b(\w+)(?:\s+\1\b){3,}$",
+                r"\1",
+                part,
+                flags=re.IGNORECASE,
+            )
+        )
+
+    return "".join(cleaned)
+
+
+def _clean_transcript(text: str) -> str:
+    text = re.sub(
+        r"\[(?:Music|Applause|Laughter|Noise|Silence|Cheering)\]",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+
+    def trim_hashtags(match: re.Match) -> str:
+        tags = re.findall(r"#\w+", match.group(0))
+        suffix = f" (+{len(tags) - 3} more)" if len(tags) > 3 else ""
+        trailing_space = " " if match.group(0)[-1:].isspace() else ""
+        return " ".join(tags[:3]) + suffix + trailing_space
+
+    text = re.sub(r"(?:#\w+\b\s*){4,}", trim_hashtags, text)
+    text = re.sub(
+        "[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F]+(?:\\s*[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F]+)*",
+        "",
+        text,
+    )
+    text = _collapse_repeated_fillers(text)
+    text = _collapse_trailing_word_repetition(text)
+    text = _strip_duplicate_sentences(text)
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\s+([.,!?])", r"\1", text)
+    text = re.sub(r",+([.!?])", r"\1", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
 # ---------------------------------------------------------------------------
 # Caption
 # ---------------------------------------------------------------------------
@@ -170,7 +325,7 @@ def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
 
     srt_files = glob.glob(os.path.join(tmp, "*.srt"))
     if srt_files:
-        return _clean_srt(open(srt_files[0]).read()), False
+        return _clean_transcript(_clean_srt(open(srt_files[0]).read())), False
 
     audio_template = os.path.join(tmp, "audio.%(ext)s")
     result = subprocess.run(
@@ -188,7 +343,7 @@ def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
     from faster_whisper import WhisperModel
     model = WhisperModel(_WHISPER_MODEL, device=_DEVICE, compute_type=_COMPUTE_TYPE)
     segments, _ = model.transcribe(audio_files[0], language=lang)
-    return " ".join(s.text.strip() for s in segments), False
+    return _clean_transcript(" ".join(s.text.strip() for s in segments)), False
 
 
 # ---------------------------------------------------------------------------
@@ -292,13 +447,14 @@ def get_transcript(url: str, lang: str = "en") -> str:
 
     parts: list[str] = []
 
-    caption = _get_caption(url)
+    caption = _clean_transcript(_get_caption(url))
     if caption:
         parts.append(f"[Caption]\n{caption}")
 
     ocr_text = ""
     with tempfile.TemporaryDirectory() as tmp:
         transcript, is_carousel = _get_video_transcript(url, lang, tmp)
+    transcript = _clean_transcript(transcript)
 
     if transcript and transcript.strip() != "[no speech detected]":
         parts.append(f"[Transcript]\n{transcript}")

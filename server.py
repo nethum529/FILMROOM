@@ -21,14 +21,22 @@ if os.path.isdir(_CUDA_COMPAT) and "__REEL_WATCHER_RESTARTED" not in os.environ:
     os.execve(sys.executable, [sys.executable] + sys.argv, _env)
 
 import glob
+import importlib
 import io
 import shutil
 import subprocess
 import tempfile
 
-import ctranslate2
 import requests as _requests
 from mcp.server.fastmcp import FastMCP
+
+try:
+    import ctranslate2
+except Exception as e:
+    ctranslate2 = None
+    _CTRANSLATE2_IMPORT_ERROR = e
+else:
+    _CTRANSLATE2_IMPORT_ERROR = None
 
 import cache
 import search
@@ -37,9 +45,138 @@ import wiki_export
 
 mcp = FastMCP("reel-watcher")
 
-_DEVICE = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
+
+def _get_cuda_device_count() -> int:
+    if ctranslate2 is None:
+        raise RuntimeError(f"ctranslate2 import failed: {_CTRANSLATE2_IMPORT_ERROR}")
+    return ctranslate2.get_cuda_device_count()
+
+
+def _detect_device() -> str:
+    try:
+        return "cuda" if _get_cuda_device_count() > 0 else "cpu"
+    except Exception:
+        return "cpu"
+
+
+_DEVICE = _detect_device()
 _COMPUTE_TYPE = "float16" if _DEVICE == "cuda" else "int8"
 _WHISPER_MODEL = "small" if _DEVICE == "cuda" else "base"
+
+
+def _status(
+    state: str,
+    detail: str,
+    **extra,
+) -> dict:
+    return {"status": state, "detail": detail, **extra}
+
+
+def _first_line(text: str | None) -> str:
+    return (text or "").strip().splitlines()[0] if (text or "").strip() else ""
+
+
+def _run_version_check(command: list[str], install_hint: str) -> dict:
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    except FileNotFoundError:
+        return _status("missing", install_hint)
+    except subprocess.TimeoutExpired:
+        return _status("error", "version check timed out", command=command)
+    except Exception as e:
+        return _status("error", str(e), command=command)
+
+    output = _first_line(result.stdout) or _first_line(result.stderr)
+    if result.returncode == 0:
+        return _status("ok", output or "installed", command=command)
+
+    detail = output or f"version check failed with exit code {result.returncode}"
+    return _status("missing", f"{install_hint}: {detail}", command=command)
+
+
+def _import_module(name: str):
+    return importlib.import_module(name)
+
+
+def _check_whisper() -> dict:
+    try:
+        module = _import_module("faster_whisper")
+        getattr(module, "WhisperModel")
+    except ImportError:
+        return _status("missing", "run: pip install faster-whisper")
+    except Exception as e:
+        return _status("error", str(e))
+
+    return _status(
+        "ok",
+        "faster-whisper import ok",
+        device=_DEVICE,
+        compute_type=_COMPUTE_TYPE,
+        model=_WHISPER_MODEL,
+    )
+
+
+def _check_scrapling() -> dict:
+    try:
+        module = _import_module("scrapling.fetchers")
+        getattr(module, "DynamicFetcher")
+    except ImportError:
+        return _status("missing", "run: pip install 'scrapling[all]'")
+    except Exception as e:
+        return _status("error", str(e))
+    return _status("ok", "scrapling import ok")
+
+
+def _check_playwright_chromium() -> dict:
+    try:
+        module = _import_module("playwright.sync_api")
+        sync_playwright = getattr(module, "sync_playwright")
+    except ImportError:
+        return _status("missing", "run: python -m playwright install chromium")
+    except Exception as e:
+        return _status("error", str(e))
+
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            browser.close()
+    except Exception as e:
+        return _status("missing", f"run: python -m playwright install chromium: {e}")
+    return _status("ok", "chromium launches")
+
+
+def _check_browser() -> dict:
+    browser = _detect_browser()
+    if not browser:
+        return _status("warning", "no supported browser found on PATH")
+    return _status("ok", f"{browser} found", browser=browser)
+
+
+def _check_firefox_cookies() -> dict:
+    try:
+        cookie_file = _find_firefox_cookies()
+        cookies = _instagram_cookies()
+    except Exception as e:
+        return _status("warning", str(e))
+    return _status(
+        "ok",
+        f"{len(cookies)} instagram cookies found",
+        cookie_file=cookie_file,
+        cookie_count=len(cookies),
+    )
+
+
+def _check_cuda() -> dict:
+    try:
+        device_count = _get_cuda_device_count()
+    except Exception as e:
+        return _status("error", str(e))
+    return _status(
+        "ok",
+        f"{device_count} CUDA device(s) found",
+        device_count=device_count,
+        selected_device=_DEVICE,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -273,6 +410,37 @@ def _source_from_url(url: str) -> str:
     if "youtube.com" in url or "youtu.be" in url:
         return "youtube"
     return ""
+
+
+@mcp.tool()
+def health_check() -> dict:
+    """Verify local dependencies before extracting media."""
+    checks = {
+        "yt_dlp": _run_version_check(
+            [sys.executable, "-m", "yt_dlp", "--version"],
+            "run: pip install yt-dlp",
+        ),
+        "ffmpeg": _run_version_check(
+            ["ffmpeg", "-version"],
+            "install ffmpeg and make sure it is on PATH",
+        ),
+        "whisper": _check_whisper(),
+        "tesseract": _run_version_check(
+            ["tesseract", "--version"],
+            "install tesseract-ocr and make sure it is on PATH",
+        ),
+        "scrapling": _check_scrapling(),
+        "playwright_chromium": _check_playwright_chromium(),
+        "browser": _check_browser(),
+        "firefox_cookies": _check_firefox_cookies(),
+        "cuda": _check_cuda(),
+    }
+    ready = all(check["status"] == "ok" for check in checks.values())
+    return {
+        "status": "ready" if ready else "issues_found",
+        "checks": checks,
+        **checks,
+    }
 
 
 @mcp.tool()

@@ -47,6 +47,7 @@ An MCP server that reads YouTube, TikTok, Instagram Reels, carousels, and saved 
                                    └────────┬────────┘
                                             ▼
                                ┌────────────────────────┐
+                               │  [Language: code]      │
                                │  [Caption]             │
                                │  [Transcript]          │
                                │  [Slides]              │
@@ -59,6 +60,8 @@ An MCP server that reads YouTube, TikTok, Instagram Reels, carousels, and saved 
 
 ```
 $ get_transcript("https://www.instagram.com/p/DZ4_iqYN_vD/")
+
+[Language: en]
 
 [Caption]
 28 qualified meetings with business owners every month
@@ -75,7 +78,7 @@ For saved collections:
 $ get_transcripts_from_page("https://www.instagram.com/user/saved/my-list/123456/")
 
 [
-  { "url": "https://instagram.com/p/ABC", "content": "[Caption]\n...\n\n[Transcript]\n..." },
+  { "url": "https://instagram.com/p/ABC", "content": "[Language: en]\n\n[Caption]\n...\n\n[Transcript]\n..." },
   { "url": "https://instagram.com/p/DEF", "content": "[Caption]\n...\n\n[Slides]\n..." },
   ...
 ]

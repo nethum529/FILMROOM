@@ -1,3 +1,4 @@
+# ruff: noqa: E402
 import os
 import sys
 
@@ -40,6 +41,7 @@ mcp = FastMCP("reel-watcher")
 _DEVICE = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
 _COMPUTE_TYPE = "float16" if _DEVICE == "cuda" else "int8"
 _WHISPER_MODEL = "small" if _DEVICE == "cuda" else "base"
+_AUTO_SUBTITLE_LANGS = "en,es,fr,de,hi,ar,pt,zh"
 
 
 # ---------------------------------------------------------------------------
@@ -154,23 +156,62 @@ def _get_caption(url: str) -> str:
 # Video transcript
 # ---------------------------------------------------------------------------
 
-def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
-    """Returns (transcript, is_image_carousel).
+def _is_auto_language(lang: str | None) -> bool:
+    return not lang or lang.strip().lower() == "auto"
+
+
+def _subtitle_lang_arg(lang: str) -> str:
+    return _AUTO_SUBTITLE_LANGS if _is_auto_language(lang) else lang.strip()
+
+
+def _whisper_lang_arg(lang: str) -> str | None:
+    return None if _is_auto_language(lang) else lang.strip()
+
+
+def _language_from_srt_path(path: str) -> str | None:
+    stem, ext = os.path.splitext(os.path.basename(path))
+    if ext != ".srt" or "." not in stem:
+        return None
+    language = stem.rsplit(".", 1)[1].strip()
+    return language or None
+
+
+def _srt_language_priority(path: str, lang: str) -> tuple[int, str]:
+    detected = _language_from_srt_path(path)
+    requested = _subtitle_lang_arg(lang).split(",")
+    for index, requested_language in enumerate(requested):
+        if detected == requested_language or (
+            detected and detected.startswith(f"{requested_language}-")
+        ):
+            return index, path
+    return len(requested), path
+
+
+def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool, str | None]:
+    """Returns (transcript, is_image_carousel, detected_language).
     is_image_carousel=True means yt-dlp found no video — caller should try OCR."""
     out_template = os.path.join(tmp, "%(id)s.%(ext)s")
 
     subprocess.run(
         _ytdlp(
-            "--write-auto-sub", "--sub-lang", lang,
+            "--write-auto-sub", "--sub-lang", _subtitle_lang_arg(lang),
             "--skip-download", "--convert-subs", "srt",
             "--output", out_template, url,
         ),
         capture_output=True, text=True,
     )
 
-    srt_files = glob.glob(os.path.join(tmp, "*.srt"))
+    srt_files = sorted(
+        glob.glob(os.path.join(tmp, "*.srt")),
+        key=lambda path: _srt_language_priority(path, lang),
+    )
     if srt_files:
-        return _clean_srt(open(srt_files[0]).read()), False
+        detected_language = (
+            _language_from_srt_path(srt_files[0])
+            or (None if _is_auto_language(lang) else lang.strip())
+        )
+        with open(srt_files[0]) as srt_file:
+            return _clean_srt(srt_file.read()), False, detected_language
 
     audio_template = os.path.join(tmp, "audio.%(ext)s")
     result = subprocess.run(
@@ -179,16 +220,19 @@ def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
     )
 
     if result.returncode != 0:
-        return "", "No video formats found" in result.stderr
+        return "", "No video formats found" in result.stderr, None
 
     audio_files = glob.glob(os.path.join(tmp, "audio.*"))
     if not audio_files:
-        return "", False
+        return "", False, None
 
     from faster_whisper import WhisperModel
     model = WhisperModel(_WHISPER_MODEL, device=_DEVICE, compute_type=_COMPUTE_TYPE)
-    segments, _ = model.transcribe(audio_files[0], language=lang)
-    return " ".join(s.text.strip() for s in segments), False
+    segments, info = model.transcribe(audio_files[0], language=_whisper_lang_arg(lang))
+    detected_language = getattr(info, "language", None) or (
+        None if _is_auto_language(lang) else lang.strip()
+    )
+    return " ".join(s.text.strip() for s in segments), False, detected_language
 
 
 # ---------------------------------------------------------------------------
@@ -276,10 +320,11 @@ def _source_from_url(url: str) -> str:
 
 
 @mcp.tool()
-def get_transcript(url: str, lang: str = "en") -> str:
+def get_transcript(url: str, lang: str = "auto") -> str:
     """Get all text content from a short-form video or image carousel URL.
 
     Returns a structured string containing any combination of:
+    - [Language: code]: detected transcript language when available
     - [Caption]: the post caption written by the creator
     - [Transcript]: speech-to-text from video audio (GPU-accelerated via Whisper)
     - [Slides]: OCR text from image carousel slides
@@ -293,21 +338,26 @@ def get_transcript(url: str, lang: str = "en") -> str:
     parts: list[str] = []
 
     caption = _get_caption(url)
-    if caption:
-        parts.append(f"[Caption]\n{caption}")
-
     ocr_text = ""
     with tempfile.TemporaryDirectory() as tmp:
-        transcript, is_carousel = _get_video_transcript(url, lang, tmp)
+        transcript, is_carousel, transcript_language = _get_video_transcript(url, lang, tmp)
 
     if transcript and transcript.strip() != "[no speech detected]":
+        if transcript_language:
+            parts.append(f"[Language: {transcript_language}]")
+        if caption:
+            parts.append(f"[Caption]\n{caption}")
         parts.append(f"[Transcript]\n{transcript}")
     elif is_carousel:
+        if caption:
+            parts.append(f"[Caption]\n{caption}")
         image_urls = _get_carousel_image_urls(url)
         if image_urls:
             ocr_text = _ocr_images(image_urls)
             if ocr_text:
                 parts.append(f"[Slides]\n{ocr_text}")
+    elif caption:
+        parts.append(f"[Caption]\n{caption}")
 
     content = "\n\n".join(parts) or "[no content extracted]"
     if content != "[no content extracted]":
@@ -326,7 +376,7 @@ def get_transcript(url: str, lang: str = "en") -> str:
 
 
 @mcp.tool()
-def get_transcripts_from_page(url: str, lang: str = "en") -> list:
+def get_transcripts_from_page(url: str, lang: str = "auto") -> list:
     """Get all text content from every post in an Instagram saved folder, profile, or playlist.
 
     Pass an Instagram saved collection URL, a profile/reels page, or any yt-dlp-supported

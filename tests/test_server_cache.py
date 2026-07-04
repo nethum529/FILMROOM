@@ -18,7 +18,7 @@ def test_get_transcript_returns_cached_content_without_rerunning_pipeline(monkey
 
     def fake_transcript(url, lang, tmp):
         calls["transcript"] += 1
-        return "Use this code example.", False
+        return "Use this code example.", False, "en"
 
     monkeypatch.setattr(server, "_get_caption", fake_caption)
     monkeypatch.setattr(server, "_get_video_transcript", fake_transcript)

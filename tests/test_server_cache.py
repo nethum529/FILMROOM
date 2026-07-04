@@ -16,7 +16,7 @@ def test_get_transcript_returns_cached_content_without_rerunning_pipeline(monkey
         calls["caption"] += 1
         return "A Python API walkthrough"
 
-    def fake_transcript(url, lang, tmp):
+    def fake_transcript(url, lang, tmp, whisper_model=None):
         calls["transcript"] += 1
         return "Use this code example.", False
 
@@ -66,3 +66,4 @@ def test_search_cache_and_build_wiki_are_registered_mcp_tools(monkeypatch, tmp_p
     tools = server.mcp._tool_manager._tools
     assert "search_cache" in tools
     assert "build_wiki" in tools
+    assert "set_config" in tools

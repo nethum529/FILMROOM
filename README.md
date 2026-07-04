@@ -81,6 +81,23 @@ $ get_transcripts_from_page("https://www.instagram.com/user/saved/my-list/123456
 ]
 ```
 
+You can also save defaults in `~/.config/reel-watcher/config.json`:
+
+```json
+{
+  "collections": {
+    "coding": "https://www.instagram.com/user/saved/claude-code/18130066969555048/"
+  },
+  "lang": "en",
+  "whisper_model": "medium",
+  "output_format": "default",
+  "cache_ttl_days": 30
+}
+```
+
+Then call `get_transcripts_from_page("coding")`.
+Use `set_config("collections.food", "https://...")` to save a shortcut from MCP.
+
 ---
 
 ## Platform support

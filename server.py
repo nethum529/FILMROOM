@@ -25,12 +25,14 @@ import io
 import shutil
 import subprocess
 import tempfile
+from typing import Any
 
 import ctranslate2
 import requests as _requests
 from mcp.server.fastmcp import FastMCP
 
 import cache
+import config as app_config
 import search
 import tagging
 import wiki_export
@@ -39,7 +41,69 @@ mcp = FastMCP("reel-watcher")
 
 _DEVICE = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
 _COMPUTE_TYPE = "float16" if _DEVICE == "cuda" else "int8"
-_WHISPER_MODEL = "small" if _DEVICE == "cuda" else "base"
+_DEFAULT_WHISPER_MODEL = "small" if _DEVICE == "cuda" else "base"
+_VALID_OUTPUT_FORMATS = {"default", "json", "markdown", "text"}
+
+
+def _resolve_url(url: str) -> str:
+    if url.startswith(("http://", "https://")):
+        return url
+
+    config = app_config.load_config()
+    collections = config.get("collections", {})
+    if isinstance(collections, dict) and url in collections:
+        resolved = collections[url]
+        if not isinstance(resolved, str) or not resolved:
+            raise ValueError(f"Collection '{url}' must be a non-empty URL")
+        return resolved
+
+    raise ValueError(
+        f"Unknown collection '{url}'. Add it to {app_config.config_path()}"
+    )
+
+
+def _tool_options(
+    *,
+    lang: str | None,
+    whisper_model: str | None,
+    output_format: str | None,
+    cache_ttl_days: int | None,
+) -> dict[str, Any]:
+    config = app_config.load_config()
+    resolved_output_format = output_format or config.get("output_format", "default")
+    if resolved_output_format not in _VALID_OUTPUT_FORMATS:
+        raise ValueError(
+            "output_format must be one of: "
+            + ", ".join(sorted(_VALID_OUTPUT_FORMATS))
+        )
+
+    configured_model = config.get("whisper_model") or _DEFAULT_WHISPER_MODEL
+    resolved_cache_ttl = (
+        cache_ttl_days
+        if cache_ttl_days is not None
+        else config.get("cache_ttl_days", 30)
+    )
+
+    return {
+        "lang": lang or config.get("lang", "en"),
+        "whisper_model": whisper_model or configured_model,
+        "output_format": resolved_output_format,
+        "cache_ttl_days": int(resolved_cache_ttl),
+    }
+
+
+def _format_transcript_output(url: str, content: str, output_format: str):
+    if output_format == "json":
+        return {"url": url, "content": content}
+    return content
+
+
+def _format_page_output(results: list[dict[str, str]], output_format: str):
+    if output_format in {"default", "json"}:
+        return results
+    return "\n\n".join(
+        f"## {item['url']}\n\n{item['content']}" for item in results
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -154,7 +218,12 @@ def _get_caption(url: str) -> str:
 # Video transcript
 # ---------------------------------------------------------------------------
 
-def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
+def _get_video_transcript(
+    url: str,
+    lang: str,
+    tmp: str,
+    whisper_model: str | None = None,
+) -> tuple[str, bool]:
     """Returns (transcript, is_image_carousel).
     is_image_carousel=True means yt-dlp found no video — caller should try OCR."""
     out_template = os.path.join(tmp, "%(id)s.%(ext)s")
@@ -186,7 +255,11 @@ def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
         return "", False
 
     from faster_whisper import WhisperModel
-    model = WhisperModel(_WHISPER_MODEL, device=_DEVICE, compute_type=_COMPUTE_TYPE)
+    model = WhisperModel(
+        whisper_model or _DEFAULT_WHISPER_MODEL,
+        device=_DEVICE,
+        compute_type=_COMPUTE_TYPE,
+    )
     segments, _ = model.transcribe(audio_files[0], language=lang)
     return " ".join(s.text.strip() for s in segments), False
 
@@ -276,7 +349,13 @@ def _source_from_url(url: str) -> str:
 
 
 @mcp.tool()
-def get_transcript(url: str, lang: str = "en") -> str:
+def get_transcript(
+    url: str,
+    lang: str | None = None,
+    whisper_model: str | None = None,
+    output_format: str | None = None,
+    cache_ttl_days: int | None = None,
+):
     """Get all text content from a short-form video or image carousel URL.
 
     Returns a structured string containing any combination of:
@@ -286,24 +365,41 @@ def get_transcript(url: str, lang: str = "en") -> str:
 
     Supports YouTube, YouTube Shorts, TikTok, Instagram Reels, and Instagram carousels.
     """
-    hit = cache.cache_get(url)
+    options = _tool_options(
+        lang=lang,
+        whisper_model=whisper_model,
+        output_format=output_format,
+        cache_ttl_days=cache_ttl_days,
+    )
+    resolved_url = _resolve_url(url)
+
+    hit = cache.cache_get(resolved_url)
     if hit:
-        return hit["content"]
+        return _format_transcript_output(
+            resolved_url,
+            hit["content"],
+            options["output_format"],
+        )
 
     parts: list[str] = []
 
-    caption = _get_caption(url)
+    caption = _get_caption(resolved_url)
     if caption:
         parts.append(f"[Caption]\n{caption}")
 
     ocr_text = ""
     with tempfile.TemporaryDirectory() as tmp:
-        transcript, is_carousel = _get_video_transcript(url, lang, tmp)
+        transcript, is_carousel = _get_video_transcript(
+            resolved_url,
+            options["lang"],
+            tmp,
+            options["whisper_model"],
+        )
 
     if transcript and transcript.strip() != "[no speech detected]":
         parts.append(f"[Transcript]\n{transcript}")
     elif is_carousel:
-        image_urls = _get_carousel_image_urls(url)
+        image_urls = _get_carousel_image_urls(resolved_url)
         if image_urls:
             ocr_text = _ocr_images(image_urls)
             if ocr_text:
@@ -313,38 +409,70 @@ def get_transcript(url: str, lang: str = "en") -> str:
     if content != "[no content extracted]":
         tags = tagging.auto_tag(content)
         cache.cache_set(
-            url,
+            resolved_url,
             content=content,
             caption=caption,
             transcript=transcript,
             slides=ocr_text,
-            source=_source_from_url(url),
+            source=_source_from_url(resolved_url),
             tags=tags,
+            ttl_days=options["cache_ttl_days"],
         )
 
-    return content
+    return _format_transcript_output(
+        resolved_url,
+        content,
+        options["output_format"],
+    )
 
 
 @mcp.tool()
-def get_transcripts_from_page(url: str, lang: str = "en") -> list:
+def get_transcripts_from_page(
+    url: str,
+    lang: str | None = None,
+    whisper_model: str | None = None,
+    output_format: str | None = None,
+    cache_ttl_days: int | None = None,
+):
     """Get all text content from every post in an Instagram saved folder, profile, or playlist.
 
     Pass an Instagram saved collection URL, a profile/reels page, or any yt-dlp-supported
     playlist URL. Returns a list of {url, content} dicts.
     """
-    urls = _list_videos_from_page(url)
+    options = _tool_options(
+        lang=lang,
+        whisper_model=whisper_model,
+        output_format=output_format,
+        cache_ttl_days=cache_ttl_days,
+    )
+    resolved_url = _resolve_url(url)
+
+    urls = _list_videos_from_page(resolved_url)
     if not urls:
         raise RuntimeError("No videos found at that URL")
 
     results = []
     for video_url in urls:
         try:
-            content = get_transcript(video_url, lang=lang)
+            content = get_transcript(
+                video_url,
+                lang=options["lang"],
+                whisper_model=options["whisper_model"],
+                output_format="default",
+                cache_ttl_days=options["cache_ttl_days"],
+            )
         except Exception as e:
             content = f"[error: {e}]"
         results.append({"url": video_url, "content": content})
 
-    return results
+    return _format_page_output(results, options["output_format"])
+
+
+@mcp.tool()
+def set_config(key: str, value: str) -> str:
+    """Set a config value. Use dotted keys like collections.food or lang."""
+    parsed = app_config.set_config_value(key, value)
+    return f"Set {key} = {parsed!r}"
 
 
 @mcp.tool()

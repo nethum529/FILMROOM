@@ -1,6 +1,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import cache
@@ -66,3 +68,53 @@ def test_search_cache_and_build_wiki_are_registered_mcp_tools(monkeypatch, tmp_p
     tools = server.mcp._tool_manager._tools
     assert "search_cache" in tools
     assert "build_wiki" in tools
+
+
+def test_interrupted_transcription_does_not_cache_caption_or_partial_content(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+
+    url = "https://www.instagram.com/reel/interrupted-transcription/"
+
+    monkeypatch.setattr(server, "_get_caption", lambda _url: "caption before whisper")
+
+    def interrupt_transcription(_url, _lang, _tmp):
+        raise KeyboardInterrupt
+
+    def fail_cache_set(*_args, **_kwargs):
+        raise AssertionError("cache_set must not run before transcription completes")
+
+    monkeypatch.setattr(server, "_get_video_transcript", interrupt_transcription)
+    monkeypatch.setattr(server.cache, "cache_set", fail_cache_set)
+
+    with pytest.raises(KeyboardInterrupt):
+        server.get_transcript(url)
+
+    assert cache.cache_get(url) is None
+
+
+def test_interrupted_carousel_ocr_does_not_cache_caption_or_partial_content(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+
+    url = "https://www.instagram.com/p/interrupted-carousel/"
+
+    monkeypatch.setattr(server, "_get_caption", lambda _url: "caption before OCR")
+    monkeypatch.setattr(server, "_get_video_transcript", lambda _url, _lang, _tmp: ("", True))
+    monkeypatch.setattr(server, "_get_carousel_image_urls", lambda _url: ["https://img.example/1.jpg"])
+
+    def interrupt_ocr(_image_urls):
+        raise KeyboardInterrupt
+
+    def fail_cache_set(*_args, **_kwargs):
+        raise AssertionError("cache_set must not run before OCR completes")
+
+    monkeypatch.setattr(server, "_ocr_images", interrupt_ocr)
+    monkeypatch.setattr(server.cache, "cache_set", fail_cache_set)
+
+    with pytest.raises(KeyboardInterrupt):
+        server.get_transcript(url)
+
+    assert cache.cache_get(url) is None

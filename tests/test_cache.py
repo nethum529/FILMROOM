@@ -78,6 +78,49 @@ def test_cache_set_upserts_and_overwrites_existing_row(temp_cache):
     assert post["caption"] == "new caption"
 
 
+def test_cache_set_failed_insert_leaves_no_partial_row(temp_cache):
+    url = "https://example.com/interrupted-insert"
+
+    with cache.get_connection() as conn:
+        conn.execute(
+            """
+            CREATE TRIGGER fail_transcript_insert
+            BEFORE INSERT ON transcripts
+            BEGIN
+                SELECT RAISE(FAIL, 'simulated interrupted write');
+            END
+            """
+        )
+
+    with pytest.raises(sqlite3.IntegrityError, match="simulated interrupted write"):
+        cache.cache_set(url, content="partial content")
+
+    assert cache.cache_get(url) is None
+
+
+def test_cache_set_failed_update_keeps_previous_complete_row(temp_cache):
+    url = "https://example.com/interrupted-update"
+    cache.cache_set(url, content="complete content", caption="complete caption")
+
+    with cache.get_connection() as conn:
+        conn.execute(
+            """
+            CREATE TRIGGER fail_transcript_update
+            BEFORE UPDATE ON transcripts
+            BEGIN
+                SELECT RAISE(FAIL, 'simulated interrupted write');
+            END
+            """
+        )
+
+    with pytest.raises(sqlite3.IntegrityError, match="simulated interrupted write"):
+        cache.cache_set(url, content="partial content", caption="partial caption")
+
+    post = cache.cache_get(url)
+    assert post["content"] == "complete content"
+    assert post["caption"] == "complete caption"
+
+
 def test_cache_tags_round_trip_as_list(temp_cache):
     url = "https://example.com/tags"
 

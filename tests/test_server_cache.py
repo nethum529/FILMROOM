@@ -16,8 +16,9 @@ def test_get_transcript_returns_cached_content_without_rerunning_pipeline(monkey
         calls["caption"] += 1
         return "A Python API walkthrough"
 
-    def fake_transcript(url, lang, tmp):
+    def fake_transcript(url, lang, tmp, *, timestamps=False):
         calls["transcript"] += 1
+        assert timestamps is False
         return "Use this code example.", False
 
     monkeypatch.setattr(server, "_get_caption", fake_caption)

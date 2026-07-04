@@ -47,6 +47,7 @@ def test_cache_set_then_get_returns_post_dict(temp_cache):
     assert post["posted_at"] == "2026-06-27"
     assert post["view_count"] == 123
     assert isinstance(post["fetched_at"], int)
+    assert post["transcript_format"] == ""
 
 
 def test_cache_get_returns_none_when_stale(temp_cache):

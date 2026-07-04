@@ -16,12 +16,12 @@ def test_get_transcript_returns_cached_content_without_rerunning_pipeline(monkey
         calls["caption"] += 1
         return "A Python API walkthrough"
 
-    def fake_transcript(url, lang, tmp):
+    def fake_segments(url, lang, tmp):
         calls["transcript"] += 1
-        return "Use this code example.", False
+        return [server._TranscriptSegment(0.0, "Use this code example.")], False
 
     monkeypatch.setattr(server, "_get_caption", fake_caption)
-    monkeypatch.setattr(server, "_get_video_transcript", fake_transcript)
+    monkeypatch.setattr(server, "_get_video_segments", fake_segments)
 
     url = "https://www.instagram.com/reel/cache-test/"
 

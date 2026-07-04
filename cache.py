@@ -35,14 +35,20 @@ def get_connection() -> sqlite3.Connection:
         )
         """
     )
+    columns = {
+        row["name"]
+        for row in conn.execute("PRAGMA table_info(transcripts)").fetchall()
+    }
+    if "transcript_format" not in columns:
+        conn.execute("ALTER TABLE transcripts ADD COLUMN transcript_format TEXT")
     conn.commit()
     return conn
 
 
-def _row_to_post(row: sqlite3.Row) -> dict:
+def _row_to_post(row: sqlite3.Row, *, include_transcript_format=False) -> dict:
     post = dict(row)
     post["tags"] = json.loads(post["tags"] or "[]")
-    return {
+    result = {
         "id": post["id"],
         "url": post["url"],
         "source": post["source"],
@@ -56,6 +62,9 @@ def _row_to_post(row: sqlite3.Row) -> dict:
         "tags": post["tags"],
         "fetched_at": post["fetched_at"],
     }
+    if include_transcript_format:
+        result["transcript_format"] = post.get("transcript_format")
+    return result
 
 
 def cache_get(url) -> dict | None:
@@ -71,7 +80,7 @@ def cache_get(url) -> dict | None:
     if int(time.time()) - row["fetched_at"] > row["ttl_days"] * 86400:
         return None
 
-    return _row_to_post(row)
+    return _row_to_post(row, include_transcript_format=True)
 
 
 def cache_set(
@@ -88,6 +97,7 @@ def cache_set(
     view_count=None,
     tags=None,
     ttl_days=30,
+    transcript_format="",
 ) -> None:
     fetched_at = int(time.time())
     with get_connection() as conn:
@@ -95,8 +105,8 @@ def cache_set(
             """
             INSERT INTO transcripts (
                 url, id, source, caption, transcript, slides, content, creator,
-                posted_at, view_count, tags, fetched_at, ttl_days
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                posted_at, view_count, tags, fetched_at, ttl_days, transcript_format
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(url) DO UPDATE SET
                 id = excluded.id,
                 source = excluded.source,
@@ -109,7 +119,8 @@ def cache_set(
                 view_count = excluded.view_count,
                 tags = excluded.tags,
                 fetched_at = excluded.fetched_at,
-                ttl_days = excluded.ttl_days
+                ttl_days = excluded.ttl_days,
+                transcript_format = excluded.transcript_format
             """,
             (
                 url,
@@ -125,6 +136,7 @@ def cache_set(
                 json.dumps(tags or []),
                 fetched_at,
                 ttl_days,
+                transcript_format,
             ),
         )
 

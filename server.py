@@ -22,9 +22,12 @@ if os.path.isdir(_CUDA_COMPAT) and "__REEL_WATCHER_RESTARTED" not in os.environ:
 
 import glob
 import io
+import json
+import re
 import shutil
 import subprocess
 import tempfile
+from dataclasses import dataclass
 
 import ctranslate2
 import requests as _requests
@@ -98,11 +101,93 @@ def _instagram_cookies() -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# SRT cleaning
+# Transcript formatting
 # ---------------------------------------------------------------------------
 
-def _clean_srt(content: str) -> str:
-    text_lines = []
+_SRT_TIMESTAMP_RE = re.compile(
+    r"^\s*(\d{1,2}:)?\d{1,2}:\d{2}[,.]\d{1,3}\s+-->\s+"
+    r"(\d{1,2}:)?\d{1,2}:\d{2}[,.]\d{1,3}"
+)
+_LEADING_TIMESTAMP_RE = re.compile(r"^\[(?:\d{2}:)?\d{2}:\d{2}\]\s*")
+
+
+@dataclass(frozen=True)
+class _TranscriptSegment:
+    start: float
+    text: str
+    end: float | None = None
+
+
+def _format_timestamp(seconds: float) -> str:
+    total_seconds = max(0, int(seconds))
+    hours, remainder = divmod(total_seconds, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if hours:
+        return f"[{hours:02d}:{minutes:02d}:{secs:02d}]"
+    return f"[{minutes:02d}:{secs:02d}]"
+
+
+def _parse_srt_timestamp(value: str) -> float:
+    pieces = value.strip().split()
+    if not pieces:
+        return 0.0
+    time_part = pieces[0].replace(",", ".")
+    parts = time_part.split(":")
+    try:
+        if len(parts) == 3:
+            hours, minutes, seconds = parts
+        elif len(parts) == 2:
+            hours = "0"
+            minutes, seconds = parts
+        else:
+            return 0.0
+        return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+    except ValueError:
+        return 0.0
+
+
+def _parse_srt_cues(content: str) -> list[_TranscriptSegment]:
+    cues: list[_TranscriptSegment] = []
+    start: float | None = None
+    end: float | None = None
+    text_lines: list[str] = []
+
+    def flush() -> None:
+        nonlocal start, end, text_lines
+        if start is not None and text_lines:
+            text = " ".join(line.strip() for line in text_lines if line.strip())
+            if text:
+                cues.append(_TranscriptSegment(start=start, text=text, end=end))
+        start = None
+        end = None
+        text_lines = []
+
+    skip_timestamp = False
+    for line in content.split("\n"):
+        line = line.strip()
+        if not line:
+            flush()
+            continue
+        if start is None and line.isdigit():
+            skip_timestamp = True
+            continue
+        if _SRT_TIMESTAMP_RE.match(line):
+            flush()
+            start_text = line.split("-->", 1)[0]
+            end_text = line.split("-->", 1)[1]
+            start = _parse_srt_timestamp(start_text)
+            end = _parse_srt_timestamp(end_text)
+            skip_timestamp = False
+            continue
+        if skip_timestamp:
+            skip_timestamp = False
+        text_lines.append(line)
+    flush()
+    return cues
+
+
+def _plain_srt_text(content: str) -> list[str]:
+    text_lines: list[str] = []
     skip_timestamp = False
     for line in content.split("\n"):
         line = line.strip()
@@ -111,31 +196,117 @@ def _clean_srt(content: str) -> str:
         if line.isdigit():
             skip_timestamp = True
             continue
-        if skip_timestamp and "-->" in line:
+        if skip_timestamp and _SRT_TIMESTAMP_RE.match(line):
             skip_timestamp = False
             continue
+        if _SRT_TIMESTAMP_RE.match(line):
+            continue
+        if skip_timestamp:
+            skip_timestamp = False
         text_lines.append(line)
+    return text_lines
+
+
+def _dedupe_overlapping_words(texts: list[str]) -> list[str]:
+    deduped: list[str] = []
 
     # YouTube rolling captions repeat phrases across overlapping blocks —
     # skip any word sequence already present at the tail of our result.
-    words = " ".join(text_lines).split()
     result: list[str] = []
-    i = 0
-    while i < len(words):
-        if result:
-            skipped = False
-            for overlap in range(min(20, len(result), len(words) - i), 1, -1):
-                if result[-overlap:] == words[i:i + overlap]:
-                    i += overlap
-                    skipped = True
-                    break
-            if not skipped:
+    for text in texts:
+        words = text.split()
+        new_words: list[str] = []
+        i = 0
+        while i < len(words):
+            if result:
+                skipped = False
+                for overlap in range(min(20, len(result), len(words) - i), 1, -1):
+                    if result[-overlap:] == words[i:i + overlap]:
+                        i += overlap
+                        skipped = True
+                        break
+                if skipped:
+                    continue
                 result.append(words[i])
+                new_words.append(words[i])
                 i += 1
+            else:
+                result.append(words[i])
+                new_words.append(words[i])
+                i += 1
+        deduped.append(" ".join(new_words))
+    return deduped
+
+
+def _clean_srt(content: str, *, timestamps: bool = False) -> str:
+    cues = _parse_srt_cues(content)
+    if not cues:
+        return " ".join(_plain_srt_text(content))
+
+    return _format_transcript_segments(
+        _dedupe_segments(cues),
+        timestamps=timestamps,
+    )
+
+
+def _dedupe_segments(segments: list[_TranscriptSegment]) -> list[_TranscriptSegment]:
+    deduped_texts = _dedupe_overlapping_words([segment.text for segment in segments])
+    return [
+        _TranscriptSegment(start=segment.start, text=text, end=segment.end)
+        for segment, text in zip(segments, deduped_texts)
+        if text
+    ]
+
+
+def _format_whisper_segments(segments, *, timestamps: bool = False) -> str:
+    return _format_transcript_segments(
+        _normalize_whisper_segments(segments),
+        timestamps=timestamps,
+    )
+
+
+def _normalize_whisper_segments(segments) -> list[_TranscriptSegment]:
+    normalized: list[_TranscriptSegment] = []
+    for segment in segments:
+        text = segment.text.strip()
+        if text:
+            normalized.append(
+                _TranscriptSegment(
+                    start=segment.start,
+                    text=text,
+                    end=getattr(segment, "end", None),
+                )
+            )
+    return normalized
+
+
+def _format_transcript_segments(
+    segments: list[_TranscriptSegment],
+    *,
+    timestamps: bool = False,
+) -> str:
+    lines: list[str] = []
+    for segment in segments:
+        text = segment.text
+        if not text:
+            continue
+        if timestamps:
+            lines.append(f"{_format_timestamp(segment.start)} {text}")
         else:
-            result.append(words[i])
-            i += 1
-    return " ".join(result)
+            lines.append(text)
+    if timestamps:
+        return "\n".join(lines)
+    return " ".join(lines)
+
+
+def _has_speech_text(transcript: str) -> bool:
+    lines = transcript.splitlines() or [transcript]
+    spoken_lines = [
+        _LEADING_TIMESTAMP_RE.sub("", line).strip()
+        for line in lines
+        if line.strip()
+    ]
+    return any(line and line != "[no speech detected]" for line in spoken_lines)
 
 
 # ---------------------------------------------------------------------------
@@ -151,12 +322,169 @@ def _get_caption(url: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# YouTube chapters
+# ---------------------------------------------------------------------------
+
+def _get_youtube_chapters(url: str) -> list[dict]:
+    result = subprocess.run(
+        _ytdlp("--print", "%(chapters)j", url),
+        capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        return []
+
+    raw = result.stdout.strip()
+    if not raw or raw in {"NA", "null", "None"}:
+        return []
+
+    try:
+        chapters = json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+
+    if not isinstance(chapters, list):
+        return []
+
+    normalized: list[dict] = []
+    for chapter in chapters:
+        if not isinstance(chapter, dict):
+            continue
+        title = " ".join(str(chapter.get("title") or "").split())
+        if not title:
+            continue
+        try:
+            start = float(chapter["start_time"])
+        except (KeyError, TypeError, ValueError):
+            continue
+
+        end = chapter.get("end_time")
+        try:
+            end = float(end) if end is not None else None
+        except (TypeError, ValueError):
+            end = None
+
+        normalized.append({"title": title, "start_time": start, "end_time": end})
+
+    return sorted(normalized, key=lambda chapter: chapter["start_time"])
+
+
+def _chapter_end(chapters: list[dict], index: int) -> float:
+    chapter = chapters[index]
+    start = chapter["start_time"]
+    end = chapter.get("end_time")
+    if isinstance(end, (int, float)) and end > start:
+        return float(end)
+    if index + 1 < len(chapters):
+        next_start = chapters[index + 1]["start_time"]
+        if next_start > start:
+            return float(next_start)
+    return float("inf")
+
+
+def _segment_overlaps_chapter(
+    segment: _TranscriptSegment,
+    chapter_start: float,
+    chapter_end: float,
+) -> bool:
+    if segment.end is None:
+        return chapter_start <= segment.start < chapter_end
+    return segment.start < chapter_end and segment.end > chapter_start
+
+
+def _append_section(
+    sections: list[str],
+    title: str,
+    segments: list[_TranscriptSegment],
+    *,
+    timestamps: bool,
+) -> bool:
+    text = _format_transcript_segments(segments, timestamps=timestamps)
+    if not _has_speech_text(text):
+        return False
+    sections.append(f"## {title}\n{text}")
+    return True
+
+
+def _segment_by_chapters(
+    segments: list[_TranscriptSegment],
+    chapters: list[dict],
+    *,
+    timestamps: bool = False,
+) -> str:
+    sections: list[str] = []
+    assigned: set[int] = set()
+    emitted_unassigned: set[int] = set()
+    has_chapter_text = False
+    for index, chapter in enumerate(chapters):
+        start = chapter["start_time"]
+        end = _chapter_end(chapters, index)
+        before_chapter_indices = [
+            segment_index
+            for segment_index, segment in enumerate(segments)
+            if segment_index not in assigned
+            and segment_index not in emitted_unassigned
+            and segment.start < start
+            and not _segment_overlaps_chapter(segment, start, end)
+        ]
+        before_chapter = [
+            segments[segment_index] for segment_index in before_chapter_indices
+        ]
+        if before_chapter:
+            _append_section(
+                sections,
+                "Unchaptered",
+                before_chapter,
+                timestamps=timestamps,
+            )
+            emitted_unassigned.update(before_chapter_indices)
+
+        chapter_segment_indices = [
+            segment_index
+            for segment_index, segment in enumerate(segments)
+            if _segment_overlaps_chapter(segment, start, end)
+        ]
+        chapter_segments = [
+            segments[segment_index] for segment_index in chapter_segment_indices
+        ]
+        if _append_section(
+            sections,
+            chapter["title"],
+            chapter_segments,
+            timestamps=timestamps,
+        ):
+            has_chapter_text = True
+        assigned.update(chapter_segment_indices)
+
+    after_chapters = [
+        segment
+        for segment_index, segment in enumerate(segments)
+        if segment_index not in assigned
+        and segment_index not in emitted_unassigned
+    ]
+    if after_chapters and has_chapter_text:
+        _append_section(
+            sections,
+            "Unchaptered",
+            after_chapters,
+            timestamps=timestamps,
+        )
+
+    if has_chapter_text:
+        return "\n\n".join(sections)
+    return _format_transcript_segments(segments, timestamps=timestamps)
+
+
+# ---------------------------------------------------------------------------
 # Video transcript
 # ---------------------------------------------------------------------------
 
-def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
-    """Returns (transcript, is_image_carousel).
-    is_image_carousel=True means yt-dlp found no video — caller should try OCR."""
+def _get_video_segments(
+    url: str,
+    lang: str,
+    tmp: str,
+) -> tuple[list[_TranscriptSegment], bool]:
+    """Returns (segments, is_image_carousel).
+    is_image_carousel=True means yt-dlp found no video and caller should try OCR."""
     out_template = os.path.join(tmp, "%(id)s.%(ext)s")
 
     subprocess.run(
@@ -170,7 +498,13 @@ def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
 
     srt_files = glob.glob(os.path.join(tmp, "*.srt"))
     if srt_files:
-        return _clean_srt(open(srt_files[0]).read()), False
+        with open(srt_files[0], encoding="utf-8") as srt:
+            content = srt.read()
+        cues = _parse_srt_cues(content)
+        if cues:
+            return _dedupe_segments(cues), False
+        text = " ".join(_plain_srt_text(content))
+        return ([_TranscriptSegment(start=0.0, text=text)] if text else []), False
 
     audio_template = os.path.join(tmp, "audio.%(ext)s")
     result = subprocess.run(
@@ -179,16 +513,29 @@ def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
     )
 
     if result.returncode != 0:
-        return "", "No video formats found" in result.stderr
+        return [], "No video formats found" in result.stderr
 
     audio_files = glob.glob(os.path.join(tmp, "audio.*"))
     if not audio_files:
-        return "", False
+        return [], False
 
     from faster_whisper import WhisperModel
     model = WhisperModel(_WHISPER_MODEL, device=_DEVICE, compute_type=_COMPUTE_TYPE)
     segments, _ = model.transcribe(audio_files[0], language=lang)
-    return " ".join(s.text.strip() for s in segments), False
+    return _normalize_whisper_segments(segments), False
+
+
+def _get_video_transcript(
+    url: str,
+    lang: str,
+    tmp: str,
+    *,
+    timestamps: bool = False,
+) -> tuple[str, bool]:
+    """Returns (transcript, is_image_carousel).
+    is_image_carousel=True means yt-dlp found no video — caller should try OCR."""
+    segments, is_carousel = _get_video_segments(url, lang, tmp)
+    return _format_transcript_segments(segments, timestamps=timestamps), is_carousel
 
 
 # ---------------------------------------------------------------------------
@@ -276,7 +623,12 @@ def _source_from_url(url: str) -> str:
 
 
 @mcp.tool()
-def get_transcript(url: str, lang: str = "en") -> str:
+def get_transcript(
+    url: str,
+    lang: str = "en",
+    timestamps: bool = False,
+    chapters: bool = True,
+) -> str:
     """Get all text content from a short-form video or image carousel URL.
 
     Returns a structured string containing any combination of:
@@ -284,9 +636,18 @@ def get_transcript(url: str, lang: str = "en") -> str:
     - [Transcript]: speech-to-text from video audio (GPU-accelerated via Whisper)
     - [Slides]: OCR text from image carousel slides
 
+    Set timestamps=True to prefix each transcript line with its start time.
+    Set chapters=False to disable YouTube chapter sectioning.
     Supports YouTube, YouTube Shorts, TikTok, Instagram Reels, and Instagram carousels.
     """
-    hit = cache.cache_get(url)
+    source = _source_from_url(url)
+    hit = None if timestamps or not chapters or lang != "en" else cache.cache_get(url)
+    if hit and source == "youtube" and chapters:
+        if hit.get("transcript_format") not in {
+            "youtube_chaptered_v1",
+            "youtube_no_chapters_v1",
+        }:
+            hit = None
     if hit:
         return hit["content"]
 
@@ -297,10 +658,28 @@ def get_transcript(url: str, lang: str = "en") -> str:
         parts.append(f"[Caption]\n{caption}")
 
     ocr_text = ""
+    transcript = ""
+    chaptered = False
     with tempfile.TemporaryDirectory() as tmp:
-        transcript, is_carousel = _get_video_transcript(url, lang, tmp)
+        segments, is_carousel = _get_video_segments(
+            url,
+            lang,
+            tmp,
+        )
+        flat_transcript = _format_transcript_segments(segments, timestamps=timestamps)
+        if segments and chapters and source == "youtube":
+            youtube_chapters = _get_youtube_chapters(url)
+            if youtube_chapters:
+                transcript = _segment_by_chapters(
+                    segments,
+                    youtube_chapters,
+                    timestamps=timestamps,
+                )
+                chaptered = transcript != flat_transcript
+        if not transcript:
+            transcript = flat_transcript
 
-    if transcript and transcript.strip() != "[no speech detected]":
+    if transcript and _has_speech_text(transcript):
         parts.append(f"[Transcript]\n{transcript}")
     elif is_carousel:
         image_urls = _get_carousel_image_urls(url)
@@ -310,7 +689,18 @@ def get_transcript(url: str, lang: str = "en") -> str:
                 parts.append(f"[Slides]\n{ocr_text}")
 
     content = "\n\n".join(parts) or "[no content extracted]"
-    if content != "[no content extracted]":
+    should_cache = (
+        content != "[no content extracted]"
+        and not timestamps
+        and chapters
+        and lang == "en"
+    )
+    if should_cache:
+        transcript_format = ""
+        if source == "youtube":
+            transcript_format = (
+                "youtube_chaptered_v1" if chaptered else "youtube_no_chapters_v1"
+            )
         tags = tagging.auto_tag(content)
         cache.cache_set(
             url,
@@ -318,15 +708,21 @@ def get_transcript(url: str, lang: str = "en") -> str:
             caption=caption,
             transcript=transcript,
             slides=ocr_text,
-            source=_source_from_url(url),
+            source=source,
             tags=tags,
+            transcript_format=transcript_format,
         )
 
     return content
 
 
 @mcp.tool()
-def get_transcripts_from_page(url: str, lang: str = "en") -> list:
+def get_transcripts_from_page(
+    url: str,
+    lang: str = "en",
+    timestamps: bool = False,
+    chapters: bool = True,
+) -> list:
     """Get all text content from every post in an Instagram saved folder, profile, or playlist.
 
     Pass an Instagram saved collection URL, a profile/reels page, or any yt-dlp-supported
@@ -339,7 +735,12 @@ def get_transcripts_from_page(url: str, lang: str = "en") -> list:
     results = []
     for video_url in urls:
         try:
-            content = get_transcript(video_url, lang=lang)
+            content = get_transcript(
+                video_url,
+                lang=lang,
+                timestamps=timestamps,
+                chapters=chapters,
+            )
         except Exception as e:
             content = f"[error: {e}]"
         results.append({"url": video_url, "content": content})

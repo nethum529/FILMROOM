@@ -1,12 +1,3 @@
-```
-██████╗ ███████╗███████╗██╗        ██╗    ██╗ █████╗ ███████╗██████╗ ██╗  ██╗███████╗██████╗
-██╔══██╗██╔════╝██╔════╝██║        ██║    ██║██╔══██╗╚══██╔══╝██╔════╝██╔══██╗██╔════╝██╔══██╗
-██████╔╝█████╗  █████╗  ██║        ██║ █╗ ██║███████║   ██║   █████╗  ██████╔╝███████║██████╔╝
-██╔══██╗██╔══╝  ██╔══╝  ██║        ██║███╗██║██╔══██║   ██║   ██╔══╝  ██╔══██╗██╔════╝██╔══██╗
-██║  ██║███████╗███████╗███████╗   ╚███╔███╔╝██║  ██║   ██║   ███████╗██║  ██║███████╗██║  ██║
-╚═╝  ╚═╝╚══════╝╚══════╝╚══════╝    ╚══╝╚══╝ ╚═╝  ╚═╝   ╚═╝   ╚══════╝╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝
-```
-
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue?style=flat-square) ![License](https://img.shields.io/badge/license-MIT-green?style=flat-square) ![MCP](https://img.shields.io/badge/MCP-server-purple?style=flat-square) ![GPU](https://img.shields.io/badge/Whisper-GPU%20accelerated-orange?style=flat-square)
 
 > **Give your AI agent eyes (and ears) for short-form video.** Paste a URL, get text back.

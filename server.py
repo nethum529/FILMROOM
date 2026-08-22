@@ -29,6 +29,8 @@ import search
 import tagging
 import vision
 import x
+import x_api
+import x_ingest
 
 mcp = FastMCP("reel-watcher")
 
@@ -408,6 +410,20 @@ def _is_instagram_post_url(url: str) -> bool:
     return bool(re.search(r"instagram\.com/(?:p|reel|tv)/[A-Za-z0-9_-]+", url))
 
 
+def _is_x_status_url(url: str) -> bool:
+    return bool(re.search(r"(?:x|twitter)\.com/[^/]+/status(?:es)?/\d+", url))
+
+
+def _normalize_x_status_url(url: str) -> str:
+    """Canonical https://x.com/<user>/status/<id> form, query dropped.
+
+    Pastes often carry ?s=20 tracking params; the ingestion pipeline
+    caches under the clean URL.
+    """
+    match = re.search(r"((?:x|twitter)\.com/[^/]+/status(?:es)?/\d+)", url)
+    return f"https://{match.group(1)}" if match else url
+
+
 @mcp.tool()
 def get_transcript(url: str, lang: str = "en") -> str:
     """Get all text content from a short-form video or image carousel URL.
@@ -423,6 +439,14 @@ def get_transcript(url: str, lang: str = "en") -> str:
     if hit:
         return hit["content"]
 
+    # X status URLs are cached under their canonical form; normalize
+    # before the lookup so tracking params do not cause re-ingestion.
+    if _is_x_status_url(url):
+        url = _normalize_x_status_url(url)
+        hit = cache.cache_get(url)
+        if hit:
+            return hit["content"]
+
     # Instagram post/reel URLs go through the private API pipeline.
     if _is_instagram_post_url(url):
         try:
@@ -433,6 +457,19 @@ def get_transcript(url: str, lang: str = "en") -> str:
                     return cached["content"]
         except Exception as e:
             print(f"[reel-watcher] API path failed for {url}: {e}", file=sys.stderr)
+
+    # X status URLs go through the GraphQL pipeline. The canonical cache
+    # key is the x.com/<user>/status/<id> form, so look the record up by
+    # the URL the pipeline returned.
+    if _is_x_status_url(url):
+        try:
+            record = x_ingest.process_single_url(url)
+            if record["status"] != "failed":
+                cached = cache.cache_get(record["url"])
+                if cached:
+                    return cached["content"]
+        except Exception as e:
+            print(f"[reel-watcher] X path failed for {url}: {e}", file=sys.stderr)
 
     parts: list[str] = []
 
@@ -508,6 +545,30 @@ def index_saved_folder(folder: str, force: bool = False, limit: int = 0) -> dict
     failed, seconds}.
     """
     return ingest.ingest_collection(folder, force=force, limit=limit)
+
+
+@mcp.tool()
+def list_x_bookmark_folders() -> list:
+    """List X (Twitter) bookmark folders with names and ids.
+
+    Raises a clear error when the account cannot use bookmark collections
+    (X restricts them). All-bookmarks indexing keeps working in that
+    case; only named folders become unavailable.
+    """
+    return x_api.list_bookmark_folders()
+
+
+@mcp.tool()
+def index_x_bookmarks(folder: str = "", force: bool = False, limit: int = 0) -> dict:
+    """Ingest every tweet from X bookmarks into the cache.
+
+    Ingests all bookmarks by default; that path always works. Pass a
+    folder name to restrict to one folder. When the account cannot use
+    bookmark collections, a folder request falls back to all bookmarks
+    and says so in the returned note. Returns {folder, total, new,
+    skipped, failed, seconds} plus an optional note.
+    """
+    return x_ingest.ingest_bookmarks(folder, force=force, limit=limit)
 
 
 @mcp.tool()

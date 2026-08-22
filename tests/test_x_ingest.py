@@ -6,6 +6,7 @@ import os
 import pytest
 
 import cache
+import ingest
 import x_ingest
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures", "x")
@@ -38,8 +39,13 @@ GROK_TWEET, NOTE_TWEET, PHOTOS_TWEET = fixture_tweets()
 def _no_heavy_work(monkeypatch):
     monkeypatch.setattr(x_ingest.ingest, "extract_audio",
                         lambda video, tmp: "/fake/audio.wav")
-    monkeypatch.setattr(x_ingest.ingest, "transcribe_audio",
-                        lambda path: ("hello from the audio", -0.5))
+    monkeypatch.setattr(
+        x_ingest.ingest, "transcribe_audio",
+        lambda path: ingest.TranscriptResult(
+            "hello from the audio", -0.5,
+            segments=[{"start": 0.0, "end": 2.0, "text": "hello from the audio"}],
+        ),
+    )
     monkeypatch.setattr(x_ingest.ingest, "ocr_image",
                         lambda url: f"OCR:{url[-20:]}")
 
@@ -183,6 +189,10 @@ def test_process_tweet_transcribes_video_with_shared_whisper(temp_cache):
     assert post["transcript"] == "hello from the audio"
     assert "[Transcript]" in post["content"]
     assert post["needs_vision"] is False
+    # t10: whisper segment timings are stored, not discarded.
+    assert post["segments"] == [
+        {"start": 0.0, "end": 2.0, "text": "hello from the audio"}
+    ]
 
 
 def test_process_tweet_skips_cached_row_unless_forced(temp_cache):

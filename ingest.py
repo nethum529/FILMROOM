@@ -229,12 +229,19 @@ class TranscriptResult:
     logprob and no_speech_prob are length-weighted means over the
     non-empty segments (a 10 s segment matters more than a 0.5 s one).
     duration_seconds comes from TranscriptionInfo; 0.0 when unknown.
+    segments keeps the per-segment timings ({start, end, text}) instead
+    of throwing them away; they are stored on the row at ingest.
     """
 
     text: str
     logprob: float = 0.0
     no_speech_prob: float = 0.0
     duration_seconds: float = 0.0
+    segments: list = None
+
+    def __post_init__(self):
+        if self.segments is None:
+            self.segments = []
 
 
 def transcribe_audio(path: str) -> TranscriptResult:
@@ -248,6 +255,7 @@ def transcribe_audio(path: str) -> TranscriptResult:
     logprobs: list[float] = []
     no_speech: list[float] = []
     weights: list[float] = []
+    timed: list[dict] = []
     for segment in segments:
         text = segment.text.strip()
         if not text:
@@ -257,6 +265,10 @@ def transcribe_audio(path: str) -> TranscriptResult:
         weights.append(weight)
         logprobs.append(segment.avg_logprob)
         no_speech.append(segment.no_speech_prob)
+        timed.append(
+            {"start": round(segment.start, 2), "end": round(segment.end, 2),
+             "text": text}
+        )
     if not texts:
         return TranscriptResult("", 0.0, 1.0, float(info.duration or 0.0))
     total = sum(weights)
@@ -265,6 +277,7 @@ def transcribe_audio(path: str) -> TranscriptResult:
         sum(lp * w for lp, w in zip(logprobs, weights)) / total,
         sum(ns * w for ns, w in zip(no_speech, weights)) / total,
         float(info.duration or 0.0),
+        timed,
     )
 
 
@@ -398,14 +411,19 @@ def music_label(media: dict) -> str:
     return " - ".join(part for part in (title, artist) if part)
 
 
-def transcribe_video_media(media: dict, tmpdir: str) -> tuple[str, int]:
-    """Full ladder for media_type 2. Returns (transcript, needs_vision)."""
+def transcribe_video_media(media: dict, tmpdir: str) -> tuple[str, int, list]:
+    """Full ladder for media_type 2.
+
+    Returns (transcript, needs_vision, segments). Segments carry whisper
+    timings when the transcript came from a whisper pass; the SRT path
+    has no timings and returns [].
+    """
     code = media.get("code")
 
     # (a) Instagram's own SRT subtitles always win.
     srt = fetch_srt_text(media, tmpdir)
     if srt and srt.strip():
-        return srt, 0
+        return srt, 0, []
 
     # (b) Whisper on the audio track.
     audio_path = get_audio_input(media, tmpdir)
@@ -418,7 +436,7 @@ def transcribe_video_media(media: dict, tmpdir: str) -> tuple[str, int]:
     if not plain.text.strip():
         label = music_label(media)
         placeholder = f"[music: {label}]" if label else "[music]"
-        return placeholder, 1
+        return placeholder, 1, []
 
     # (d) Quality gate on whisper's own signals. A t9-audio experiment
     # (26 real reels + loudness-sweep mixes) showed demucs separation
@@ -427,7 +445,7 @@ def transcribe_video_media(media: dict, tmpdir: str) -> tuple[str, int]:
     # visible in the ingest log instead of hiding them.
     reason = looks_bad(plain)
     if reason is None:
-        return plain.text, 0
+        return plain.text, 0, plain.segments
 
     duration = plain.duration_seconds or 0.0
     cps = len(plain.text) / duration if duration else 0.0
@@ -435,8 +453,8 @@ def transcribe_video_media(media: dict, tmpdir: str) -> tuple[str, int]:
         f"(cps={cps:.2f}, logprob={plain.logprob:+.2f}, "
         f"no_speech={plain.no_speech_prob:.2f})")
     if reason == "low_confidence":
-        return "[low confidence] " + plain.text, 0
-    return plain.text, 0
+        return "[low confidence] " + plain.text, 0, plain.segments
+    return plain.text, 0, plain.segments
 
 
 # ---------------------------------------------------------------------------
@@ -539,7 +557,7 @@ def _ytdlp(*args: str, url: str | None = None) -> list[str]:
     return cmd + list(args)
 
 
-def ytdlp_fallback(url: str, lang: str, tmpdir: str) -> tuple[str, int]:
+def ytdlp_fallback(url: str, lang: str, tmpdir: str) -> tuple[str, int, list]:
     """yt-dlp path when video_versions is missing or downloads fail twice."""
     out_template = os.path.join(tmpdir, "%(id)s.%(ext)s")
     subprocess.run(
@@ -559,7 +577,7 @@ def ytdlp_fallback(url: str, lang: str, tmpdir: str) -> tuple[str, int]:
             open(srt_files[0], encoding="utf-8", errors="replace").read()
         )
         if text.strip():
-            return text, 0
+            return text, 0, []
 
     result = subprocess.run(
         _ytdlp("-x", "--audio-format", "wav", "--output",
@@ -568,12 +586,12 @@ def ytdlp_fallback(url: str, lang: str, tmpdir: str) -> tuple[str, int]:
         capture_output=True, text=True,
     )
     if result.returncode != 0:
-        return "", 0
+        return "", 0, []
     audio_files = glob.glob(os.path.join(tmpdir, "fallback_audio.*"))
     if not audio_files:
-        return "", 0
-    text, _logprob = transcribe_audio(audio_files[0])
-    return text, 0
+        return "", 0, []
+    plain = transcribe_audio(audio_files[0])
+    return plain.text, 0, plain.segments
 
 
 # ---------------------------------------------------------------------------
@@ -619,24 +637,31 @@ def process_media(media: dict, force: bool = False, lang: str = "en") -> dict:
         transcript = ""
         needs_vision = 0
         slides_text = ""
+        segments: list = []
+        slide_records: list = []
         try:
             if media_type == 2:
-                transcript, needs_vision = transcribe_video_media(media, tmpdir)
+                transcript, needs_vision, segments = transcribe_video_media(
+                    media, tmpdir
+                )
             elif media_type in (1, 8):
-                slides = collect_slides(media)
-                slides_text = format_slides(slides)
+                slide_records = collect_slides(media)
+                slides_text = format_slides(slide_records)
             else:
                 log(f"unknown media_type {media_type} for {code}, treating as image")
-                slides = collect_slides(media)
-                slides_text = format_slides(slides)
+                slide_records = collect_slides(media)
+                slides_text = format_slides(slide_records)
         except RuntimeError as exc:
             # yt-dlp fallback when the API path has no downloadable media.
             log(f"API path failed for {code}: {exc}; trying yt-dlp")
-            transcript_fallback, nv = ytdlp_fallback(url, lang, tmpdir)
+            transcript_fallback, nv, fallback_segments = ytdlp_fallback(
+                url, lang, tmpdir
+            )
             if not transcript_fallback.strip() and not slides_text:
                 return {"status": "failed", "url": url, "code": code,
                         "error": str(exc)}
             transcript, needs_vision = transcript_fallback, nv
+            segments = fallback_segments
 
     if not transcript.strip() and not slides_text.strip():
         transcript = "[no speech]"
@@ -662,7 +687,20 @@ def process_media(media: dict, force: bool = False, lang: str = "en") -> dict:
         media_type=media_type,
         code=code,
         image_urls=collect_image_urls(media),
+        # Store what this pass produced, empty included: [] means "known
+        # absent" while NULL means "row predates segment storage".
+        segments=segments,
+        slides_json=slide_records,
     )
+
+    # Summary is generated at ingest, never at query time, and must not
+    # be able to fail ingestion.
+    try:
+        import summarize
+
+        summarize.summarize_cached_post(url)
+    except Exception as exc:
+        log(f"summary generation failed for {code}: {exc}")
     return {"status": "new", "url": url, "code": code}
 
 

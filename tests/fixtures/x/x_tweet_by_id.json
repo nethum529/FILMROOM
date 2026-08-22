@@ -31,7 +31,7 @@
        "id": "VXNlcjoxMDMxNjcwMzEwODg0NTczMTg0",
        "is_blue_verified": true,
        "location": {
-        "location": "San Francisco, CA"
+        "location": "synthetic profile text"
        },
        "media_permissions": {
         "can_media_tag": true
@@ -57,7 +57,7 @@
         "rest_id": "1619539159911366658"
        },
        "profile_bio": {
-        "description": "16\u5e74\u8fdb\u5165\u5e01\u5708\uff0c\u2764\ufe0fNFT \u2764\ufe0fBNB\uff0cBuilding @Boredbrain_",
+        "description": "synthetic profile text",
         "entities": {
          "description": {}
         }
@@ -125,8 +125,8 @@
        "symbols": [],
        "urls": [
         {
-         "display_url": "github.com/testorg/Voic\u2026",
-         "expanded_url": "https://github.com/testorg/VoiceStudio",
+         "display_url": "example.com/testorg/testr\u2026",
+         "expanded_url": "https://example.com/testorg/testrepo",
          "indices": [
           496,
           519
@@ -253,8 +253,8 @@
       ],
       "urls": [
        {
-        "display_url": "github.com/testorg/Voic\u2026",
-        "expanded_url": "https://github.com/testorg/VoiceStudio",
+        "display_url": "example.com/testorg/testr\u2026",
+        "expanded_url": "https://example.com/testorg/testrepo",
         "indices": [
          123,
          146
@@ -365,7 +365,7 @@
      },
      "favorite_count": 3200,
      "favorited": false,
-     "full_text": "\u5144\u5f1f\u4eec\uff0c\u8fd9\u4e2a\u58f0\u97f3\u514b\u9686\u6211\u7528\u5b8c\u771f\u7684\u723d\u5230\u5929\u4e86\u3002\n\n\u6211\u968f\u624b\u622a\u4e86\u81ea\u5df1 8 \u79d2\u8bf4\u8bdd\u5f55\u97f3\uff0c\u4e22\u8fdb\u53bb\u4e00\u8dd1\uff0c\u51fa\u6765\u90a3\u4e00\u4e0b\uff0c\u8bed\u6c14\u3001\u505c\u987f\u3001\u90a3\u79cd\u6b20\u6b20\u7684\u52b2\u513f\uff0c\u771f\u50cf\u6211\u672c\u4eba\u5728\u5634\u786c\u3002\n\n\u5173\u952e\u8fd8\u80fd\u672c\u5730\u8dd1\uff0c\u4e0d\u7528\u628a\u97f3\u9891\u4f20\u51fa\u53bb\u3002\n\n\u6211\u8bd5\u5b8c\u7b2c\u4e00\u53cd\u5e94\u4e0d\u662f\u725b\u903c\uff0c\u662f\u4ee5\u540e\u8bed\u97f3\u4e5f\u522b\u592a\u4fe1\u4e86\u3002\n\n\u94fe\u63a5\uff1a\nhttps://t.co/r8xxKiCGun https://t.co/K0x4o3Qa0I",
+     "full_text": "Synthetic bookmark text for the parser tests. A few sentences so length handling is exercised. https://t.co/r8xxKiCGun https://t.co/K0x4o3Qa0I",
      "id_str": "1800000000000000001",
      "is_quote_status": false,
      "lang": "zh",

@@ -63,7 +63,7 @@
                 "protected": false
                },
                "profile_bio": {
-                "description": "i like AI and robots, my agents think im cool \n@ arkemis | prev @rds_official",
+                "description": "synthetic profile text",
                 "entities": {
                  "description": {},
                  "url": {
@@ -302,7 +302,7 @@
              },
              "favorite_count": 595,
              "favorited": false,
-             "full_text": "stop sending bad prompts to your Pi coding agent.\n\nyou liked pi-clarify, so i published it on npm too:\npi install npm:pi-clarify\n\nit rewrites your prompt before sending, so you spend fewer turns explaining what you meant\n\nhere's how it works https://t.co/ibkJwPDN00",
+             "full_text": "Synthetic bookmark text for the parser tests. A few sentences so length handling is exercised. https://t.co/ibkJwPDN00",
              "id_str": "2087304957011911157",
              "is_quote_status": true,
              "lang": "en",
@@ -400,7 +400,7 @@
                   "protected": false
                  },
                  "profile_bio": {
-                  "description": "i like AI and robots, my agents think im cool \n@ arkemis | prev @rds_official",
+                  "description": "synthetic profile text",
                   "entities": {
                    "description": {},
                    "url": {
@@ -497,7 +497,7 @@
                },
                "favorite_count": 700,
                "favorited": false,
-               "full_text": "4 months of using @pidotdev \n\nthis is post 3 about my pi setup (extensions and custom stuff)\n\u2028half stolen, remixed and with a few pieces i already shared\n\na thread (with gems) \u2193",
+               "full_text": "Second synthetic post used by the fixtures.",
                "id_str": "2087134337456083229",
                "is_quote_status": true,
                "lang": "en",
@@ -659,7 +659,7 @@
                  "id": "VXNlcjoxMzMzNDc2Mg==",
                  "is_blue_verified": true,
                  "location": {
-                  "location": "San Francisco, CA"
+                  "location": "synthetic profile text"
                  },
                  "media_permissions": {
                   "can_media_tag": true
@@ -678,7 +678,7 @@
                   "protected": false
                  },
                  "profile_bio": {
-                  "description": "The AI-powered developer platform to build, scale, and deliver secure software.",
+                  "description": "synthetic profile text",
                   "entities": {
                    "description": {},
                    "url": {
@@ -767,7 +767,7 @@
                "id": "VXNlcjoyNjgwODI0MDY=",
                "is_blue_verified": true,
                "location": {
-                "location": "Paris, France"
+                "location": "synthetic profile text"
                },
                "media_permissions": {
                 "can_media_tag": false
@@ -797,7 +797,7 @@
                 "rest_id": "2090400933448409406"
                },
                "profile_bio": {
-                "description": "se/ai/cyber\n\nlearn, build, share, and connect\nhttps://t.co/cjJ0nOUVSs \u2b5041k\nhttps://t.co/4gBAFztnx8 \u2b50870\nhttps://t.co/vuyCjCDTfk\nhttps://t.co/kPhiwzk40u\nhttps://t.co/WEV45Vv0Gy\nhttps://t.co/ZejhB2B9CC",
+                "description": "synthetic profile text",
                 "entities": {
                  "description": {
                   "urls": [
@@ -971,7 +971,7 @@
              },
              "favorite_count": 7,
              "favorited": false,
-             "full_text": "@ClaudeDevs @BladeWeb3 Nice one,\nYou should check my skills: /herdr-agent-comm and /tmux-agent-comm for more advanced features: full management multiple terminal (aka session) with any agent (claude, codex, pi, opencode, grok build), \n\nhttps://t.co/o3IC4QBHm1",
+             "full_text": "\u7b2c\u4e09\u6761\u6d4b\u8bd5\u5185\u5bb9\uff0c\u7528\u4e8e\u9a8c\u8bc1\u975e ASCII \u6587\u672c\u7684\u89e3\u6790\u3002 https://t.co/o3IC4QBHm1",
              "id_str": "2085860820454719582",
              "in_reply_to_screen_name": "ClaudeDevs",
              "in_reply_to_status_id_str": "2085817074816070014",

@@ -52,3 +52,18 @@ htmlcov/
 
 # git worktrees (swarm execution dirs)
 .worktrees/
+
+# Cache database and its sidecar state files. These hold your own saved
+# posts and must never be committed.
+*.db
+*.sqlite
+*.sqlite3
+collections.json
+x_ops.json
+vision_results.json
+summaries.json
+
+# Scratch files written during development.
+*_status.md
+*_status.txt
+SCRUB_REPORT.md

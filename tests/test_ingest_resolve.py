@@ -48,7 +48,7 @@ def test_collection_url_never_lists_folders(folders):
 
 def test_first_name_lookup_fetches_then_caches(folders, temp_cache):
     first = ingest.resolve_collection("Test Folder Two")
-    second = ingest.resolve_collection("beat vibecoding")
+    second = ingest.resolve_collection("test folder two")
 
     assert first == second == folders["data"][0]
     assert len(folders["calls"]) == 1

@@ -22,6 +22,7 @@ if os.path.isdir(_CUDA_COMPAT) and "__REEL_WATCHER_RESTARTED" not in os.environ:
 
 import glob
 import io
+import re
 import subprocess
 import tempfile
 
@@ -31,6 +32,8 @@ from mcp.server.fastmcp import FastMCP
 
 import cache
 import cookies
+import ig_api
+import ingest
 import instagram
 import search
 import tagging
@@ -215,6 +218,10 @@ def _source_from_url(url: str) -> str:
     return ""
 
 
+def _is_instagram_post_url(url: str) -> bool:
+    return bool(re.search(r"instagram\.com/(?:p|reel|tv)/[A-Za-z0-9_-]+", url))
+
+
 @mcp.tool()
 def get_transcript(url: str, lang: str = "en") -> str:
     """Get all text content from a short-form video or image carousel URL.
@@ -229,6 +236,17 @@ def get_transcript(url: str, lang: str = "en") -> str:
     hit = cache.cache_get(url)
     if hit:
         return hit["content"]
+
+    # Instagram post/reel URLs go through the private API pipeline.
+    if _is_instagram_post_url(url):
+        try:
+            record = ingest.process_single_url(url, lang=lang)
+            if record["status"] != "failed":
+                cached = cache.cache_get(url) or cache.cache_get(record["url"])
+                if cached:
+                    return cached["content"]
+        except Exception as e:
+            print(f"[reel-watcher] API path failed for {url}: {e}", file=sys.stderr)
 
     parts: list[str] = []
 
@@ -285,6 +303,23 @@ def get_transcripts_from_page(url: str, lang: str = "en") -> list:
         results.append({"url": video_url, "content": content})
 
     return results
+
+
+@mcp.tool()
+def list_saved_folders() -> list:
+    """List Instagram saved folders (collections) with names, ids, and counts."""
+    return ig_api.list_collections()
+
+
+@mcp.tool()
+def index_saved_folder(folder: str, force: bool = False) -> dict:
+    """Ingest every post of one Instagram saved folder into the cache.
+
+    Accepts the folder name, the collection URL, or the numeric collection id.
+    Processes posts sequentially and paginates until the folder is exhausted.
+    Returns {collection_id, total, new, skipped, failed, seconds}.
+    """
+    return ingest.ingest_collection(folder, force=force)
 
 
 @mcp.tool()

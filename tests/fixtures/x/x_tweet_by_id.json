@@ -1,0 +1,390 @@
+{
+ "data": {
+  "tweetResult": {
+   "result": {
+    "__typename": "Tweet",
+    "cashtag_attachments": [],
+    "core": {
+     "user_results": {
+      "result": {
+       "__typename": "User",
+       "action_counts": {
+        "favorites_count": 65163
+       },
+       "affiliates_highlighted_label": {},
+       "avatar": {
+        "image_url": "https://pbs.twimg.com/profile_images/1624007127521198081/yLDcmPZ1_normal.png"
+       },
+       "banner": {
+        "image_url": "https://pbs.twimg.com/profile_banners/1031670310884573184/1752762148"
+       },
+       "core": {
+        "created_at": "Mon Aug 20 22:32:24 +0000 2018",
+        "name": "\u706b\u5c71\u54e5\ud83d\udd4a\ufe0f",
+        "screen_name": "testuser_two"
+       },
+       "dm_permissions": {
+        "can_dm": true
+       },
+       "follow_request_sent": false,
+       "has_graduated_access": true,
+       "id": "VXNlcjoxMDMxNjcwMzEwODg0NTczMTg0",
+       "is_blue_verified": true,
+       "location": {
+        "location": "San Francisco, CA"
+       },
+       "media_permissions": {
+        "can_media_tag": true
+       },
+       "notifications_settings": {
+        "notifications_enabled": false
+       },
+       "parody_commentary_fan_label": "None",
+       "pinned_items": {},
+       "possibly_sensitive": false,
+       "privacy": {
+        "protected": false
+       },
+       "professional": {
+        "category": [
+         {
+          "icon_name": "IconBriefcaseStroke",
+          "id": 192,
+          "name": "Financial Services"
+         }
+        ],
+        "professional_type": "Creator",
+        "rest_id": "1619539159911366658"
+       },
+       "profile_bio": {
+        "description": "16\u5e74\u8fdb\u5165\u5e01\u5708\uff0c\u2764\ufe0fNFT \u2764\ufe0fBNB\uff0cBuilding @Boredbrain_",
+        "entities": {
+         "description": {}
+        }
+       },
+       "profile_description_language": "zh",
+       "profile_image_shape": "Circle",
+       "profile_metadata": {
+        "profile_interstitial_type": ""
+       },
+       "profile_translation": {
+        "translator_type": "none"
+       },
+       "relationship_counts": {
+        "followers": 79961,
+        "following": 1237
+       },
+       "relationship_perspectives": {
+        "blocked_by": false,
+        "blocking": false,
+        "followed_by": false,
+        "following": false,
+        "live_following": false,
+        "muting": false
+       },
+       "rest_id": "1031670310884573184",
+       "super_follow_eligible": true,
+       "super_followed_by": false,
+       "super_following": false,
+       "tipjar_settings": {},
+       "tweet_counts": {
+        "media_tweets": 2110,
+        "tweets": 69435
+       },
+       "verification": {
+        "verified": false
+       },
+       "verified_phone_status": false,
+       "website": {
+        "url": ""
+       }
+      }
+     }
+    },
+    "downvote_perspective": {
+     "is_downvoted": false
+    },
+    "edit_control": {
+     "edit_tweet_ids": [
+      "1800000000000000001"
+     ],
+     "editable_until_msecs": "1787131380000",
+     "edits_remaining": "5",
+     "is_edit_eligible": true
+    },
+    "grok_analysis_button": true,
+    "grok_annotations": {
+     "is_image_editable_by_grok": true
+    },
+    "grok_translated_post_with_availability": {
+     "data": {
+      "associated_data": {},
+      "destination_language": "en",
+      "entities": {
+       "hashtags": [],
+       "symbols": [],
+       "urls": [
+        {
+         "display_url": "github.com/testorg/Voic\u2026",
+         "expanded_url": "https://github.com/testorg/VoiceStudio",
+         "indices": [
+          496,
+          519
+         ],
+         "url": "https://t.co/r8xxKiCGun"
+        }
+       ],
+       "user_mentions": []
+      },
+      "preview_translation": "Bro, this voice cloning thing I tried is so damn satisfying it blew me away.\n\nI just grabbed an 8-second clip of myself talking, tossed it in and ran it, and when that output came out\u2014the tone, the pauses, that cocky little edge\u2014it seriously sounded just like me being stubborn as",
+      "source_language": "zh",
+      "translation": "Bro, this voice cloning thing I tried is so damn satisfying it blew me away.\n\nI just grabbed an 8-second clip of myself talking, tossed it in and ran it, and when that output came out\u2014the tone, the pauses, that cocky little edge\u2014it seriously sounded just like me being stubborn as hell.\n\nThe best part is it runs locally, no need to send your audio anywhere.\n\nMy first reaction after trying it wasn't \"that's badass,\" it was \"damn, I guess we can't trust voice messages too much anymore.\"\n\nLink:\nhttps://t.co/r8xxKiCGun"
+     },
+     "is_available": true
+    },
+    "is_translatable": true,
+    "legacy": {
+     "bookmark_count": 3842,
+     "bookmarked": true,
+     "conversation_id_str": "1800000000000000001",
+     "created_at": "Wed Aug 19 08:23:00 +0000 2026",
+     "display_text_range": [
+      0,
+      146
+     ],
+     "entities": {
+      "media": [
+       {
+        "allow_download_status": {
+         "allow_download": true
+        },
+        "display_url": "pic.x.com/K0x4o3Qa0I",
+        "expanded_url": "https://x.com/testuser_two/status/1800000000000000001/photo/1",
+        "ext_media_availability": {
+         "status": "Available"
+        },
+        "features": {
+         "large": {
+          "faces": []
+         },
+         "medium": {
+          "faces": []
+         },
+         "orig": {
+          "faces": []
+         },
+         "small": {
+          "faces": []
+         }
+        },
+        "id_str": "2089976391781711872",
+        "indices": [
+         147,
+         170
+        ],
+        "media_key": "3_2089976391781711872",
+        "media_results": {
+         "result": {
+          "media_key": "3_2089976391781711872"
+         }
+        },
+        "media_url_https": "https://pbs.twimg.com/media/SyntheticMediaId.png",
+        "original_info": {
+         "focus_rects": [
+          {
+           "h": 491,
+           "w": 876,
+           "x": 0,
+           "y": 0
+          },
+          {
+           "h": 868,
+           "w": 868,
+           "x": 4,
+           "y": 0
+          },
+          {
+           "h": 868,
+           "w": 761,
+           "x": 58,
+           "y": 0
+          },
+          {
+           "h": 868,
+           "w": 434,
+           "x": 221,
+           "y": 0
+          },
+          {
+           "h": 868,
+           "w": 876,
+           "x": 0,
+           "y": 0
+          }
+         ],
+         "height": 868,
+         "width": 876
+        },
+        "sizes": {
+         "large": {
+          "h": 868,
+          "resize": "fit",
+          "w": 876
+         },
+         "medium": {
+          "h": 868,
+          "resize": "fit",
+          "w": 876
+         },
+         "small": {
+          "h": 674,
+          "resize": "fit",
+          "w": 680
+         },
+         "thumb": {
+          "h": 150,
+          "resize": "crop",
+          "w": 150
+         }
+        },
+        "type": "photo",
+        "url": "https://t.co/K0x4o3Qa0I"
+       }
+      ],
+      "urls": [
+       {
+        "display_url": "github.com/testorg/Voic\u2026",
+        "expanded_url": "https://github.com/testorg/VoiceStudio",
+        "indices": [
+         123,
+         146
+        ],
+        "url": "https://t.co/r8xxKiCGun"
+       }
+      ]
+     },
+     "extended_entities": {
+      "media": [
+       {
+        "allow_download_status": {
+         "allow_download": true
+        },
+        "display_url": "pic.x.com/K0x4o3Qa0I",
+        "expanded_url": "https://x.com/testuser_two/status/1800000000000000001/photo/1",
+        "ext_media_availability": {
+         "status": "Available"
+        },
+        "features": {
+         "large": {
+          "faces": []
+         },
+         "medium": {
+          "faces": []
+         },
+         "orig": {
+          "faces": []
+         },
+         "small": {
+          "faces": []
+         }
+        },
+        "id_str": "2089976391781711872",
+        "indices": [
+         147,
+         170
+        ],
+        "media_key": "3_2089976391781711872",
+        "media_results": {
+         "result": {
+          "media_key": "3_2089976391781711872"
+         }
+        },
+        "media_url_https": "https://pbs.twimg.com/media/SyntheticMediaId.png",
+        "original_info": {
+         "focus_rects": [
+          {
+           "h": 491,
+           "w": 876,
+           "x": 0,
+           "y": 0
+          },
+          {
+           "h": 868,
+           "w": 868,
+           "x": 4,
+           "y": 0
+          },
+          {
+           "h": 868,
+           "w": 761,
+           "x": 58,
+           "y": 0
+          },
+          {
+           "h": 868,
+           "w": 434,
+           "x": 221,
+           "y": 0
+          },
+          {
+           "h": 868,
+           "w": 876,
+           "x": 0,
+           "y": 0
+          }
+         ],
+         "height": 868,
+         "width": 876
+        },
+        "sizes": {
+         "large": {
+          "h": 868,
+          "resize": "fit",
+          "w": 876
+         },
+         "medium": {
+          "h": 868,
+          "resize": "fit",
+          "w": 876
+         },
+         "small": {
+          "h": 674,
+          "resize": "fit",
+          "w": 680
+         },
+         "thumb": {
+          "h": 150,
+          "resize": "crop",
+          "w": 150
+         }
+        },
+        "type": "photo",
+        "url": "https://t.co/K0x4o3Qa0I"
+       }
+      ]
+     },
+     "favorite_count": 3200,
+     "favorited": false,
+     "full_text": "\u5144\u5f1f\u4eec\uff0c\u8fd9\u4e2a\u58f0\u97f3\u514b\u9686\u6211\u7528\u5b8c\u771f\u7684\u723d\u5230\u5929\u4e86\u3002\n\n\u6211\u968f\u624b\u622a\u4e86\u81ea\u5df1 8 \u79d2\u8bf4\u8bdd\u5f55\u97f3\uff0c\u4e22\u8fdb\u53bb\u4e00\u8dd1\uff0c\u51fa\u6765\u90a3\u4e00\u4e0b\uff0c\u8bed\u6c14\u3001\u505c\u987f\u3001\u90a3\u79cd\u6b20\u6b20\u7684\u52b2\u513f\uff0c\u771f\u50cf\u6211\u672c\u4eba\u5728\u5634\u786c\u3002\n\n\u5173\u952e\u8fd8\u80fd\u672c\u5730\u8dd1\uff0c\u4e0d\u7528\u628a\u97f3\u9891\u4f20\u51fa\u53bb\u3002\n\n\u6211\u8bd5\u5b8c\u7b2c\u4e00\u53cd\u5e94\u4e0d\u662f\u725b\u903c\uff0c\u662f\u4ee5\u540e\u8bed\u97f3\u4e5f\u522b\u592a\u4fe1\u4e86\u3002\n\n\u94fe\u63a5\uff1a\nhttps://t.co/r8xxKiCGun https://t.co/K0x4o3Qa0I",
+     "id_str": "1800000000000000001",
+     "is_quote_status": false,
+     "lang": "zh",
+     "possibly_sensitive": false,
+     "possibly_sensitive_editable": true,
+     "quote_count": 6,
+     "reply_count": 103,
+     "retweet_count": 683,
+     "retweeted": false,
+     "user_id_str": "1031670310884573184"
+    },
+    "rest_id": "1800000000000000001",
+    "source": "<a href=\"https://mobile.twitter.com\" rel=\"nofollow\">Twitter Web App</a>",
+    "unmention_data": {},
+    "views": {
+     "count": "155484",
+     "state": "EnabledWithCount"
+    }
+   }
+  }
+ }
+}

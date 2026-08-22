@@ -1,0 +1,1024 @@
+{
+ "data": {
+  "bookmark_timeline_v2": {
+   "timeline": {
+    "instructions": [
+     {
+      "entries": [
+       {
+        "content": {
+         "__typename": "TimelineTimelineItem",
+         "entryType": "TimelineTimelineItem",
+         "itemContent": {
+          "__typename": "TimelineTweet",
+          "itemType": "TimelineTweet",
+          "tweetDisplayType": "Tweet",
+          "tweet_results": {
+           "result": {
+            "__typename": "Tweet",
+            "cashtag_attachments": [],
+            "core": {
+             "user_results": {
+              "result": {
+               "__typename": "User",
+               "action_counts": {
+                "favorites_count": 4415
+               },
+               "affiliates_highlighted_label": {},
+               "avatar": {
+                "image_url": "https://pbs.twimg.com/profile_images/2044545714173169664/7YKJAY6W_normal.jpg"
+               },
+               "banner": {
+                "image_url": "https://pbs.twimg.com/profile_banners/1757436965551493120/1773148177"
+               },
+               "core": {
+                "created_at": "Tue Feb 13 16:10:09 +0000 2024",
+                "name": "dodo-reach \ud83e\udda4",
+                "screen_name": "TestBrandAcct"
+               },
+               "dm_permissions": {
+                "can_dm": true
+               },
+               "follow_request_sent": false,
+               "has_graduated_access": true,
+               "id": "VXNlcjoxNzU3NDM2OTY1NTUxNDkzMTIw",
+               "is_blue_verified": true,
+               "location": {
+                "location": ""
+               },
+               "media_permissions": {
+                "can_media_tag": true
+               },
+               "notifications_settings": {
+                "notifications_enabled": false
+               },
+               "parody_commentary_fan_label": "None",
+               "pinned_items": {
+                "tweet_ids_str": [
+                 "2045961166086656099"
+                ]
+               },
+               "possibly_sensitive": false,
+               "privacy": {
+                "protected": false
+               },
+               "profile_bio": {
+                "description": "i like AI and robots, my agents think im cool \n@ arkemis | prev @rds_official",
+                "entities": {
+                 "description": {},
+                 "url": {
+                  "urls": [
+                   {
+                    "display_url": "github.com/dodo-reach",
+                    "expanded_url": "https://github.com/dodo-reach",
+                    "indices": [
+                     0,
+                     23
+                    ],
+                    "url": "https://t.co/bm2ZSEGR9S"
+                   }
+                  ]
+                 }
+                }
+               },
+               "profile_description_language": "en",
+               "profile_image_shape": "Circle",
+               "profile_metadata": {
+                "profile_interstitial_type": ""
+               },
+               "profile_translation": {
+                "translator_type": "none"
+               },
+               "relationship_counts": {
+                "followers": 2530,
+                "following": 225
+               },
+               "relationship_perspectives": {
+                "blocked_by": false,
+                "blocking": false,
+                "followed_by": false,
+                "following": false,
+                "live_following": false,
+                "muting": false
+               },
+               "rest_id": "1757436965551493120",
+               "super_follow_eligible": false,
+               "super_followed_by": false,
+               "super_following": false,
+               "tipjar_settings": {},
+               "tweet_counts": {
+                "media_tweets": 285,
+                "tweets": 1641
+               },
+               "verification": {
+                "verified": false
+               },
+               "verified_phone_status": false,
+               "website": {
+                "url": "https://t.co/bm2ZSEGR9S"
+               }
+              }
+             }
+            },
+            "downvote_perspective": {
+             "is_downvoted": false
+            },
+            "edit_control": {
+             "edit_tweet_ids": [
+              "2087304957011911157"
+             ],
+             "editable_until_msecs": "1786490856000",
+             "edits_remaining": "5",
+             "is_edit_eligible": false
+            },
+            "grok_analysis_button": true,
+            "grok_annotations": {
+             "is_image_editable_by_grok": false
+            },
+            "grok_translated_post_with_availability": {
+             "is_available": false
+            },
+            "is_translatable": false,
+            "legacy": {
+             "bookmark_count": 966,
+             "bookmarked": true,
+             "conversation_id_str": "2087304957011911157",
+             "created_at": "Tue Aug 11 22:27:36 +0000 2026",
+             "display_text_range": [
+              0,
+              241
+             ],
+             "entities": {
+              "media": [
+               {
+                "additional_media_info": {
+                 "monetizable": false
+                },
+                "allow_download_status": {
+                 "allow_download": true
+                },
+                "display_url": "pic.x.com/ibkJwPDN00",
+                "expanded_url": "https://x.com/TestBrandAcct/status/2087304957011911157/video/1",
+                "ext_media_availability": {
+                 "status": "Available"
+                },
+                "id_str": "2087304413228457984",
+                "indices": [
+                 242,
+                 265
+                ],
+                "media_key": "13_2087304413228457984",
+                "media_results": {
+                 "result": {
+                  "media_key": "13_2087304413228457984"
+                 }
+                },
+                "media_url_https": "https://pbs.twimg.com/amplify_video_thumb/2087304413228457984/img/hHrD-RjPxcf2v0In.jpg",
+                "original_info": {
+                 "focus_rects": [],
+                 "height": 256,
+                 "width": 446
+                },
+                "sizes": {
+                 "large": {
+                  "h": 256,
+                  "resize": "fit",
+                  "w": 446
+                 },
+                 "medium": {
+                  "h": 256,
+                  "resize": "fit",
+                  "w": 446
+                 },
+                 "small": {
+                  "h": 256,
+                  "resize": "fit",
+                  "w": 446
+                 },
+                 "thumb": {
+                  "h": 150,
+                  "resize": "crop",
+                  "w": 150
+                 }
+                },
+                "type": "video",
+                "url": "https://t.co/ibkJwPDN00",
+                "video_info": {
+                 "aspect_ratio": [
+                  223,
+                  128
+                 ],
+                 "duration_millis": 17548,
+                 "variants": [
+                  {
+                   "content_type": "application/x-mpegURL",
+                   "url": "https://video.twimg.com/amplify_video/2087304413228457984/pl/Zy15dTz2TiAn17Rp.m3u8?tag=29"
+                  },
+                  {
+                   "bitrate": 256000,
+                   "content_type": "video/mp4",
+                   "url": "https://video.twimg.com/amplify_video/2087304413228457984/vid/avc1/446x256/tZtQyPk5KOWb2f8F.mp4?tag=29"
+                  }
+                 ]
+                }
+               }
+              ]
+             },
+             "extended_entities": {
+              "media": [
+               {
+                "additional_media_info": {
+                 "monetizable": false
+                },
+                "allow_download_status": {
+                 "allow_download": true
+                },
+                "display_url": "pic.x.com/ibkJwPDN00",
+                "expanded_url": "https://x.com/TestBrandAcct/status/2087304957011911157/video/1",
+                "ext_media_availability": {
+                 "status": "Available"
+                },
+                "id_str": "2087304413228457984",
+                "indices": [
+                 242,
+                 265
+                ],
+                "media_key": "13_2087304413228457984",
+                "media_results": {
+                 "result": {
+                  "media_key": "13_2087304413228457984"
+                 }
+                },
+                "media_url_https": "https://pbs.twimg.com/amplify_video_thumb/2087304413228457984/img/hHrD-RjPxcf2v0In.jpg",
+                "original_info": {
+                 "focus_rects": [],
+                 "height": 256,
+                 "width": 446
+                },
+                "sizes": {
+                 "large": {
+                  "h": 256,
+                  "resize": "fit",
+                  "w": 446
+                 },
+                 "medium": {
+                  "h": 256,
+                  "resize": "fit",
+                  "w": 446
+                 },
+                 "small": {
+                  "h": 256,
+                  "resize": "fit",
+                  "w": 446
+                 },
+                 "thumb": {
+                  "h": 150,
+                  "resize": "crop",
+                  "w": 150
+                 }
+                },
+                "type": "video",
+                "url": "https://t.co/ibkJwPDN00",
+                "video_info": {
+                 "aspect_ratio": [
+                  223,
+                  128
+                 ],
+                 "duration_millis": 17548,
+                 "variants": [
+                  {
+                   "content_type": "application/x-mpegURL",
+                   "url": "https://video.twimg.com/amplify_video/2087304413228457984/pl/Zy15dTz2TiAn17Rp.m3u8?tag=29"
+                  },
+                  {
+                   "bitrate": 256000,
+                   "content_type": "video/mp4",
+                   "url": "https://video.twimg.com/amplify_video/2087304413228457984/vid/avc1/446x256/tZtQyPk5KOWb2f8F.mp4?tag=29"
+                  }
+                 ]
+                }
+               }
+              ]
+             },
+             "favorite_count": 595,
+             "favorited": false,
+             "full_text": "stop sending bad prompts to your Pi coding agent.\n\nyou liked pi-clarify, so i published it on npm too:\npi install npm:pi-clarify\n\nit rewrites your prompt before sending, so you spend fewer turns explaining what you meant\n\nhere's how it works https://t.co/ibkJwPDN00",
+             "id_str": "2087304957011911157",
+             "is_quote_status": true,
+             "lang": "en",
+             "possibly_sensitive": false,
+             "possibly_sensitive_editable": true,
+             "quote_count": 4,
+             "quoted_status_id_str": "2087134337456083229",
+             "quoted_status_permalink": {
+              "display": "x.com/TestBrandAcct/stat\u2026",
+              "expanded": "https://twitter.com/TestBrandAcct/status/2087134337456083229",
+              "url": "https://t.co/DND9OFfLSb"
+             },
+             "reply_count": 20,
+             "retweet_count": 27,
+             "retweeted": false,
+             "user_id_str": "1757436965551493120"
+            },
+            "note_tweet": {
+             "is_expandable": false,
+             "note_tweet_results": {
+              "result": {
+               "entity_set": {
+                "hashtags": [],
+                "smarttags": [],
+                "symbols": [],
+                "timestamps": [],
+                "urls": [],
+                "user_mentions": []
+               },
+               "id": "Tm90ZVR3ZWV0OjIwODczMDQ5NTY5NDQ3NzcyMTc=",
+               "media": {
+                "inline_media": []
+               },
+               "richtext": {
+                "richtext_tags": [
+                 {
+                  "from_index": 103,
+                  "richtext_types": [
+                   "Bold"
+                  ],
+                  "to_index": 128
+                 }
+                ]
+               },
+               "text": "stop sending bad prompts to your Pi coding agent.\n\nyou liked pi-clarify, so i published it on npm too:\npi install npm:pi-clarify\n\nit rewrites your prompt before sending, so you spend fewer turns explaining what you meant\n\nhere's how it works"
+              }
+             }
+            },
+            "quoted_status_result": {
+             "result": {
+              "__typename": "Tweet",
+              "core": {
+               "user_results": {
+                "result": {
+                 "__typename": "User",
+                 "action_counts": {
+                  "favorites_count": 4415
+                 },
+                 "affiliates_highlighted_label": {},
+                 "avatar": {
+                  "image_url": "https://pbs.twimg.com/profile_images/2044545714173169664/7YKJAY6W_normal.jpg"
+                 },
+                 "banner": {
+                  "image_url": "https://pbs.twimg.com/profile_banners/1757436965551493120/1773148177"
+                 },
+                 "core": {
+                  "created_at": "Tue Feb 13 16:10:09 +0000 2024",
+                  "name": "dodo-reach \ud83e\udda4",
+                  "screen_name": "TestBrandAcct"
+                 },
+                 "dm_permissions": {
+                  "can_dm": true
+                 },
+                 "follow_request_sent": false,
+                 "has_graduated_access": true,
+                 "id": "VXNlcjoxNzU3NDM2OTY1NTUxNDkzMTIw",
+                 "is_blue_verified": true,
+                 "location": {
+                  "location": ""
+                 },
+                 "media_permissions": {
+                  "can_media_tag": true
+                 },
+                 "notifications_settings": {
+                  "notifications_enabled": false
+                 },
+                 "parody_commentary_fan_label": "None",
+                 "pinned_items": {
+                  "tweet_ids_str": [
+                   "2045961166086656099"
+                  ]
+                 },
+                 "possibly_sensitive": false,
+                 "privacy": {
+                  "protected": false
+                 },
+                 "profile_bio": {
+                  "description": "i like AI and robots, my agents think im cool \n@ arkemis | prev @rds_official",
+                  "entities": {
+                   "description": {},
+                   "url": {
+                    "urls": [
+                     {
+                      "display_url": "github.com/dodo-reach",
+                      "expanded_url": "https://github.com/dodo-reach",
+                      "indices": [
+                       0,
+                       23
+                      ],
+                      "url": "https://t.co/bm2ZSEGR9S"
+                     }
+                    ]
+                   }
+                  }
+                 },
+                 "profile_description_language": "en",
+                 "profile_image_shape": "Circle",
+                 "profile_metadata": {
+                  "profile_interstitial_type": ""
+                 },
+                 "profile_translation": {
+                  "translator_type": "none"
+                 },
+                 "relationship_counts": {
+                  "followers": 2530,
+                  "following": 225
+                 },
+                 "relationship_perspectives": {
+                  "blocked_by": false,
+                  "blocking": false,
+                  "followed_by": false,
+                  "following": false,
+                  "live_following": false,
+                  "muting": false
+                 },
+                 "rest_id": "1757436965551493120",
+                 "super_follow_eligible": false,
+                 "super_followed_by": false,
+                 "super_following": false,
+                 "tipjar_settings": {},
+                 "tweet_counts": {
+                  "media_tweets": 285,
+                  "tweets": 1641
+                 },
+                 "verification": {
+                  "verified": false
+                 },
+                 "verified_phone_status": false,
+                 "website": {
+                  "url": "https://t.co/bm2ZSEGR9S"
+                 }
+                }
+               }
+              },
+              "downvote_perspective": {
+               "is_downvoted": false
+              },
+              "edit_control": {
+               "edit_tweet_ids": [
+                "2087134337456083229"
+               ],
+               "editable_until_msecs": "1786450177000",
+               "edits_remaining": "5",
+               "is_edit_eligible": false
+              },
+              "grok_analysis_button": true,
+              "grok_translated_post_with_availability": {
+               "is_available": false
+              },
+              "is_translatable": false,
+              "legacy": {
+               "bookmark_count": 1438,
+               "bookmarked": false,
+               "conversation_id_str": "2087134337456083229",
+               "created_at": "Tue Aug 11 11:09:37 +0000 2026",
+               "display_text_range": [
+                0,
+                177
+               ],
+               "entities": {
+                "user_mentions": [
+                 {
+                  "id_str": "2056719344202141696",
+                  "indices": [
+                   18,
+                   27
+                  ],
+                  "name": "Pi",
+                  "screen_name": "pidotdev"
+                 }
+                ]
+               },
+               "favorite_count": 700,
+               "favorited": false,
+               "full_text": "4 months of using @pidotdev \n\nthis is post 3 about my pi setup (extensions and custom stuff)\n\u2028half stolen, remixed and with a few pieces i already shared\n\na thread (with gems) \u2193",
+               "id_str": "2087134337456083229",
+               "is_quote_status": true,
+               "lang": "en",
+               "quote_count": 2,
+               "quoted_status_id_str": "2086814488162972027",
+               "quoted_status_permalink": {
+                "display": "x.com/testorg_two/statu\u2026",
+                "expanded": "https://twitter.com/testorg_two/status/2086814488162972027",
+                "url": "https://t.co/en8b19k6AE"
+               },
+               "reply_count": 18,
+               "retweet_count": 41,
+               "retweeted": false,
+               "user_id_str": "1757436965551493120"
+              },
+              "quotedRefResult": {
+               "result": {
+                "__typename": "Tweet",
+                "rest_id": "2086814488162972027"
+               }
+              },
+              "rest_id": "2087134337456083229",
+              "source": "<a href=\"http://twitter.com/download/iphone\" rel=\"nofollow\">Twitter for iPhone</a>",
+              "unmention_data": {},
+              "views": {
+               "count": "124418",
+               "state": "EnabledWithCount"
+              }
+             }
+            },
+            "rest_id": "2087304957011911157",
+            "source": "<a href=\"https://mobile.twitter.com\" rel=\"nofollow\">Twitter Web App</a>",
+            "unmention_data": {},
+            "views": {
+             "count": "90691",
+             "state": "EnabledWithCount"
+            }
+           }
+          }
+         }
+        },
+        "entryId": "tweet-2087304957011911157",
+        "sortIndex": "1873285509855402996"
+       },
+       {
+        "content": {
+         "__typename": "TimelineTimelineItem",
+         "entryType": "TimelineTimelineItem",
+         "itemContent": {
+          "__typename": "TimelineTweet",
+          "itemType": "TimelineTweet",
+          "tweetDisplayType": "Tweet",
+          "tweet_results": {
+           "result": {
+            "__typename": "Tweet",
+            "card": {
+             "legacy": {
+              "binding_values": [
+               {
+                "key": "description",
+                "value": {
+                 "string_value": "Supercharge your AI agents/bots with reusable skills - luongnv89/skills",
+                 "type": "STRING"
+                }
+               },
+               {
+                "key": "domain",
+                "value": {
+                 "string_value": "github.com",
+                 "type": "STRING"
+                }
+               },
+               {
+                "key": "site",
+                "value": {
+                 "scribe_key": "publisher_id",
+                 "type": "USER",
+                 "user_value": {
+                  "id_str": "13334762",
+                  "path": []
+                 }
+                }
+               },
+               {
+                "key": "photo_image_full_size_alt_text",
+                "value": {
+                 "string_value": "Supercharge your AI agents/bots with reusable skills - luongnv89/skills",
+                 "type": "STRING"
+                }
+               },
+               {
+                "key": "vanity_url",
+                "value": {
+                 "scribe_key": "vanity_url",
+                 "string_value": "github.com",
+                 "type": "STRING"
+                }
+               },
+               {
+                "key": "summary_photo_image_alt_text",
+                "value": {
+                 "string_value": "Supercharge your AI agents/bots with reusable skills - luongnv89/skills",
+                 "type": "STRING"
+                }
+               },
+               {
+                "key": "title",
+                "value": {
+                 "string_value": "GitHub - luongnv89/skills: Supercharge your AI agents/bots with reusable skills",
+                 "type": "STRING"
+                }
+               },
+               {
+                "key": "card_url",
+                "value": {
+                 "scribe_key": "card_url",
+                 "string_value": "https://t.co/o3IC4QBHm1",
+                 "type": "STRING"
+                }
+               }
+              ],
+              "card_platform": {
+               "platform": {
+                "audience": {
+                 "name": "production"
+                },
+                "device": {
+                 "name": "Swift",
+                 "version": "12"
+                }
+               }
+              },
+              "name": "summary_large_image",
+              "url": "https://t.co/o3IC4QBHm1",
+              "user_refs_results": [
+               {
+                "result": {
+                 "__typename": "User",
+                 "action_counts": {
+                  "favorites_count": 8899
+                 },
+                 "affiliates_highlighted_label": {},
+                 "avatar": {
+                  "image_url": "https://pbs.twimg.com/profile_images/2051404708766507008/ATxxTJXO_normal.jpg"
+                 },
+                 "banner": {
+                  "image_url": "https://pbs.twimg.com/profile_banners/13334762/1780668208"
+                 },
+                 "core": {
+                  "created_at": "Mon Feb 11 04:41:50 +0000 2008",
+                  "name": "GitHub",
+                  "screen_name": "github"
+                 },
+                 "dm_permissions": {
+                  "can_dm": true
+                 },
+                 "follow_request_sent": false,
+                 "has_graduated_access": true,
+                 "id": "VXNlcjoxMzMzNDc2Mg==",
+                 "is_blue_verified": true,
+                 "location": {
+                  "location": "San Francisco, CA"
+                 },
+                 "media_permissions": {
+                  "can_media_tag": true
+                 },
+                 "notifications_settings": {
+                  "notifications_enabled": false
+                 },
+                 "parody_commentary_fan_label": "None",
+                 "pinned_items": {
+                  "tweet_ids_str": [
+                   "2082865587227590712"
+                  ]
+                 },
+                 "possibly_sensitive": false,
+                 "privacy": {
+                  "protected": false
+                 },
+                 "profile_bio": {
+                  "description": "The AI-powered developer platform to build, scale, and deliver secure software.",
+                  "entities": {
+                   "description": {},
+                   "url": {
+                    "urls": [
+                     {
+                      "display_url": "github.com",
+                      "expanded_url": "http://github.com",
+                      "indices": [
+                       0,
+                       23
+                      ],
+                      "url": "https://t.co/bbJgfyzKzp"
+                     }
+                    ]
+                   }
+                  }
+                 },
+                 "profile_description_language": "en",
+                 "profile_image_shape": "Square",
+                 "profile_metadata": {
+                  "profile_interstitial_type": ""
+                 },
+                 "profile_translation": {
+                  "translator_type": "none"
+                 },
+                 "relationship_counts": {
+                  "followers": 2699843,
+                  "following": 334
+                 },
+                 "relationship_perspectives": {
+                  "blocked_by": false,
+                  "blocking": false,
+                  "followed_by": false,
+                  "following": false,
+                  "live_following": false,
+                  "muting": false
+                 },
+                 "rest_id": "13334762",
+                 "super_follow_eligible": false,
+                 "super_followed_by": false,
+                 "super_following": false,
+                 "tipjar_settings": {},
+                 "tweet_counts": {
+                  "media_tweets": 3075,
+                  "tweets": 10801
+                 },
+                 "verification": {
+                  "verified": false,
+                  "verified_type": "Business"
+                 },
+                 "verified_phone_status": false,
+                 "website": {
+                  "url": "https://t.co/bbJgfyzKzp"
+                 }
+                }
+               }
+              ]
+             },
+             "rest_id": "https://t.co/o3IC4QBHm1"
+            },
+            "cashtag_attachments": [],
+            "core": {
+             "user_results": {
+              "result": {
+               "__typename": "User",
+               "action_counts": {
+                "favorites_count": 2577
+               },
+               "affiliates_highlighted_label": {},
+               "avatar": {
+                "image_url": "https://pbs.twimg.com/profile_images/2051060237189214208/_G47sSt7_normal.jpg"
+               },
+               "banner": {
+                "image_url": "https://pbs.twimg.com/profile_banners/268082406/1777667916"
+               },
+               "core": {
+                "created_at": "Fri Mar 18 03:24:30 +0000 2011",
+                "name": "Test User Seven",
+                "screen_name": "luongnv89"
+               },
+               "dm_permissions": {
+                "can_dm": true
+               },
+               "follow_request_sent": false,
+               "has_graduated_access": true,
+               "id": "VXNlcjoyNjgwODI0MDY=",
+               "is_blue_verified": true,
+               "location": {
+                "location": "Paris, France"
+               },
+               "media_permissions": {
+                "can_media_tag": false
+               },
+               "notifications_settings": {
+                "notifications_enabled": false
+               },
+               "parody_commentary_fan_label": "None",
+               "pinned_items": {
+                "tweet_ids_str": [
+                 "2090461942850707706"
+                ]
+               },
+               "possibly_sensitive": false,
+               "privacy": {
+                "protected": false
+               },
+               "professional": {
+                "category": [
+                 {
+                  "icon_name": "IconBriefcaseStroke",
+                  "id": 713,
+                  "name": "Science & Technology"
+                 }
+                ],
+                "professional_type": "Business",
+                "rest_id": "2090400933448409406"
+               },
+               "profile_bio": {
+                "description": "se/ai/cyber\n\nlearn, build, share, and connect\nhttps://t.co/cjJ0nOUVSs \u2b5041k\nhttps://t.co/4gBAFztnx8 \u2b50870\nhttps://t.co/vuyCjCDTfk\nhttps://t.co/kPhiwzk40u\nhttps://t.co/WEV45Vv0Gy\nhttps://t.co/ZejhB2B9CC",
+                "entities": {
+                 "description": {
+                  "urls": [
+                   {
+                    "display_url": "github.com/luongnv89/clau\u2026",
+                    "expanded_url": "http://github.com/luongnv89/claude-howto",
+                    "indices": [
+                     46,
+                     69
+                    ],
+                    "url": "https://t.co/cjJ0nOUVSs"
+                   },
+                   {
+                    "display_url": "luongnv.com/asm",
+                    "expanded_url": "http://luongnv.com/asm",
+                    "indices": [
+                     75,
+                     98
+                    ],
+                    "url": "https://t.co/4gBAFztnx8"
+                   },
+                   {
+                    "display_url": "luongnv.com/idd",
+                    "expanded_url": "http://luongnv.com/idd",
+                    "indices": [
+                     104,
+                     127
+                    ],
+                    "url": "https://t.co/vuyCjCDTfk"
+                   },
+                   {
+                    "display_url": "custats.info",
+                    "expanded_url": "http://custats.info",
+                    "indices": [
+                     128,
+                     151
+                    ],
+                    "url": "https://t.co/kPhiwzk40u"
+                   },
+                   {
+                    "display_url": "textwiz.pro",
+                    "expanded_url": "http://textwiz.pro",
+                    "indices": [
+                     152,
+                     175
+                    ],
+                    "url": "https://t.co/WEV45Vv0Gy"
+                   },
+                   {
+                    "display_url": "askmilo.pro",
+                    "expanded_url": "http://askmilo.pro",
+                    "indices": [
+                     176,
+                     199
+                    ],
+                    "url": "https://t.co/ZejhB2B9CC"
+                   }
+                  ]
+                 },
+                 "url": {
+                  "urls": [
+                   {
+                    "display_url": "luongnv.com",
+                    "expanded_url": "https://luongnv.com",
+                    "indices": [
+                     0,
+                     23
+                    ],
+                    "url": "https://t.co/yH9SOuhnm2"
+                   }
+                  ]
+                 }
+                }
+               },
+               "profile_image_shape": "Circle",
+               "profile_metadata": {
+                "profile_interstitial_type": ""
+               },
+               "profile_translation": {
+                "translator_type": "none"
+               },
+               "relationship_counts": {
+                "followers": 1013,
+                "following": 584
+               },
+               "relationship_perspectives": {
+                "blocked_by": false,
+                "blocking": false,
+                "followed_by": false,
+                "following": false,
+                "live_following": false,
+                "muting": false
+               },
+               "rest_id": "268082406",
+               "super_follow_eligible": false,
+               "super_followed_by": false,
+               "super_following": false,
+               "tipjar_settings": {},
+               "tweet_counts": {
+                "media_tweets": 1193,
+                "tweets": 3975
+               },
+               "verification": {
+                "verified": false
+               },
+               "verified_phone_status": false,
+               "website": {
+                "url": "https://t.co/yH9SOuhnm2"
+               }
+              }
+             }
+            },
+            "downvote_perspective": {
+             "is_downvoted": false
+            },
+            "edit_control": {
+             "edit_tweet_ids": [
+              "2085860820454719582"
+             ],
+             "editable_until_msecs": "1786146547000",
+             "edits_remaining": "5",
+             "is_edit_eligible": false
+            },
+            "grok_analysis_button": true,
+            "grok_annotations": {},
+            "grok_translated_post_with_availability": {
+             "is_available": false
+            },
+            "is_translatable": false,
+            "legacy": {
+             "bookmark_count": 9,
+             "bookmarked": true,
+             "conversation_id_str": "2085817074816070014",
+             "created_at": "Fri Aug 07 22:49:07 +0000 2026",
+             "display_text_range": [
+              23,
+              259
+             ],
+             "entities": {
+              "urls": [
+               {
+                "display_url": "github.com/luongnv89/skil\u2026",
+                "expanded_url": "Https://github.com/luongnv89/skills",
+                "indices": [
+                 236,
+                 259
+                ],
+                "url": "https://t.co/o3IC4QBHm1"
+               }
+              ],
+              "user_mentions": [
+               {
+                "id_str": "2024518793679294464",
+                "indices": [
+                 0,
+                 11
+                ],
+                "name": "ClaudeDevs",
+                "screen_name": "ClaudeDevs"
+               },
+               {
+                "id_str": "1801669283841478656",
+                "indices": [
+                 12,
+                 22
+                ],
+                "name": "Blade\u00b2",
+                "screen_name": "BladeWeb3"
+               }
+              ]
+             },
+             "favorite_count": 7,
+             "favorited": false,
+             "full_text": "@ClaudeDevs @BladeWeb3 Nice one,\nYou should check my skills: /herdr-agent-comm and /tmux-agent-comm for more advanced features: full management multiple terminal (aka session) with any agent (claude, codex, pi, opencode, grok build), \n\nhttps://t.co/o3IC4QBHm1",
+             "id_str": "2085860820454719582",
+             "in_reply_to_screen_name": "ClaudeDevs",
+             "in_reply_to_status_id_str": "2085817074816070014",
+             "in_reply_to_user_id_str": "2024518793679294464",
+             "is_quote_status": false,
+             "lang": "en",
+             "possibly_sensitive": false,
+             "possibly_sensitive_editable": true,
+             "quote_count": 1,
+             "reply_count": 0,
+             "retweet_count": 0,
+             "retweeted": false,
+             "user_id_str": "268082406"
+            },
+            "rest_id": "2085860820454719582",
+            "source": "<a href=\"http://twitter.com/download/iphone\" rel=\"nofollow\">Twitter for iPhone</a>",
+            "trend_results": {
+             "rest_id": "2086155045511242129"
+            },
+            "unmention_data": {},
+            "views": {
+             "count": "3836",
+             "state": "EnabledWithCount"
+            }
+           }
+          }
+         }
+        },
+        "entryId": "tweet-2085860820454719582",
+        "sortIndex": "1873120595888380931"
+       },
+       {
+        "content": {
+         "__typename": "TimelineTimelineCursor",
+         "cursorType": "Top",
+         "entryType": "TimelineTimelineCursor",
+         "value": "HCbQ3ba0psGBgTQAAA=="
+        },
+        "entryId": "cursor-top-1873782240832837481",
+        "sortIndex": "1873782240832837481"
+       }
+      ],
+      "type": "TimelineAddEntries"
+     }
+    ],
+    "responseObjects": {}
+   }
+  }
+ }
+}

@@ -1,0 +1,34 @@
+{
+  "items": [
+    {
+      "pk": 1002,
+      "code": "BBB222BBB",
+      "media_type": 8,
+      "product_type": "carousel_container",
+      "carousel_media": [
+        {
+          "pk": 2001,
+          "media_type": 1,
+          "accessibility_caption": "Photo of a screen with code on it",
+          "image_versions2": {
+            "candidates": [
+              {"url": "https://cdn.example/slide1_small.jpg", "width": 150, "height": 150},
+              {"url": "https://cdn.example/slide1_big.jpg", "width": 1080, "height": 1080}
+            ]
+          }
+        },
+        {
+          "pk": 2002,
+          "media_type": 1,
+          "accessibility_caption": "Blueprint drawing on paper",
+          "image_versions2": {
+            "candidates": [
+              {"url": "https://cdn.example/slide2.jpg", "width": 1080, "height": 1350}
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "status": "ok"
+}

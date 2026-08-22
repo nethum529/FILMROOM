@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+from urllib.parse import urlparse
 
 import requests
 
@@ -70,10 +71,6 @@ def _save_cache(cache: dict) -> None:
     os.replace(tmp, path)
 
 
-def urls_hash(urls: list[str]) -> str:
-    return hashlib.sha256("\n".join(urls).encode()).hexdigest()
-
-
 def download_images(urls: list[str], dest_dir: str) -> list[str]:
     """Download image URLs to files. CDN URLs need no cookies or headers."""
     paths = []
@@ -127,24 +124,76 @@ def _run_cli(prompt: str, timeout: float) -> str:
     return result.stdout.strip()
 
 
+def _stable_identity(source: str) -> str:
+    """Stable identity for cache keys.
+
+    Instagram CDN URLs are signed and rotate their query params (_nc_gid,
+    oh, ...) between fetches, so the query string must not be part of the
+    key. The path holds the unique media id and is stable. Local files
+    key on the normalized path.
+    """
+    parsed = urlparse(source)
+    if parsed.scheme and parsed.netloc:
+        return f"{parsed.netloc}{parsed.path}"
+    return os.path.normpath(source)
+
+
+def sources_hash(sources: list[str]) -> str:
+    return hashlib.sha256(
+        "\n".join(_stable_identity(s) for s in sources).encode()
+    ).hexdigest()
+
+
 def describe_images(
-    paths: list[str],
+    sources: list[str],
     prompt: str | None = None,
     timeout: float = DEFAULT_TIMEOUT,
+    use_cache: bool = True,
 ) -> str:
-    """Send up to BATCH_SIZE images per CLI call and return structured text.
+    """Describe images and return structured text.
 
-    Raises RuntimeError when the claude CLI is missing, not logged in, or
-    keeps failing after one retry.
+    Accepts remote image URLs (downloaded to temp files first) or local
+    file paths. Results are memoized by the stable identity of the
+    sources, so repeat runs cost nothing. Pass use_cache=False to force
+    a fresh CLI call.
+
+    Raises RuntimeError when the claude CLI is missing, not logged in,
+    or keeps failing after one retry.
     """
-    if not paths:
-        raise RuntimeError("describe_images called with no image paths")
+    if not sources:
+        raise RuntimeError("describe_images called with no image sources")
 
     if not shutil.which("claude"):
         raise RuntimeError(
             "claude CLI not found on PATH. Install Claude Code to use vision."
         )
 
+    key = None
+    if use_cache:
+        key = sources_hash(list(sources))
+        cache = _load_cache()
+        if key in cache:
+            return cache[key]
+
+    urls = [s for s in sources if urlparse(s).scheme in ("http", "https")]
+    paths = [s for s in sources if s not in urls]
+    with tempfile.TemporaryDirectory(prefix="filmroom-vision-") as tmp:
+        if urls:
+            paths += download_images(urls, tmp)
+        result = _describe_files(paths, prompt=prompt, timeout=timeout)
+
+    if key is not None:
+        cache = _load_cache()
+        cache[key] = result
+        _save_cache(cache)
+    return result
+
+
+def _describe_files(
+    paths: list[str],
+    prompt: str | None = None,
+    timeout: float = DEFAULT_TIMEOUT,
+) -> str:
     chunks = [
         paths[i : i + BATCH_SIZE] for i in range(0, len(paths), BATCH_SIZE)
     ]
@@ -171,27 +220,6 @@ def describe_images(
         outputs.append(text)
 
     return "\n\n".join(outputs)
-
-
-def describe_images_cached(urls: list[str], prompt: str | None = None) -> str:
-    """describe_images over remote URLs, memoized by the URL list hash."""
-    if not shutil.which("claude"):
-        raise RuntimeError(
-            "claude CLI not found on PATH. Install Claude Code to use vision."
-        )
-
-    key = urls_hash(list(urls))
-    cache = _load_cache()
-    if key in cache:
-        return cache[key]
-
-    with tempfile.TemporaryDirectory(prefix="filmroom-vision-") as tmp:
-        paths = download_images(urls, tmp)
-        result = describe_images(paths, prompt=prompt)
-
-    cache[key] = result
-    _save_cache(cache)
-    return result
 
 
 # ---------------------------------------------------------------------------
@@ -302,7 +330,7 @@ def vision_pass(limit: int = 20, only_flagged: bool = True) -> dict:
             skipped += 1
             continue
         try:
-            vision_text = describe_images_cached(urls)
+            vision_text = describe_images(urls)
         except Exception as e:
             failed += 1
             errors.append(f"{post['url']}: {e}")

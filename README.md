@@ -29,8 +29,8 @@ REEL_WATCHER_CACHE to store the database somewhere else.
 ## Install
 
 ```bash
-git clone https://github.com/nethum529/reel-watcher
-cd reel-watcher
+git clone https://github.com/nethum529/Filmroom
+cd Filmroom
 pip install -e ".[semantic,cuda]"
 sudo apt install tesseract-ocr ffmpeg
 ```
@@ -46,7 +46,7 @@ the same machine.
 Register the server:
 
 ```bash
-claude mcp add reel-watcher python /path/to/reel-watcher/server.py
+claude mcp add filmroom -s user /path/to/Filmroom/.venv/bin/reel-watcher
 ```
 
 ## Tools
@@ -61,12 +61,19 @@ claude mcp add reel-watcher python /path/to/reel-watcher/server.py
 | index_x_bookmarks | Index all X bookmarks, or one folder by name. |
 | run_vision_pass | Describe post images with the local claude CLI. |
 | search_cache | Keyword, semantic, or hybrid; a folder name narrows results. |
-| get_post | Full cached record for one URL found by search_cache. |
+| get_post | Small brief: summary, up to 5 key points, quotes, section map. |
+| get_post_section | One named section in full, never summarized. |
+| get_post_slide | One carousel slide by number: alt text, OCR, vision text. |
+| get_post_segments | Timestamped speech segments for one video post. |
 | reindex_search | Rebuild keyword and vector indexes after new posts arrive. |
 | health_check | Report on ffmpeg, tesseract, CUDA, cookies, and the database. |
 
 index_saved_folder("all") keeps every post's folder ids, so
 search_cache can filter by saved folder across the whole library.
+
+get_post is small on purpose. A 12 slide carousel holds about 28000
+characters; its brief is about 800. Read the brief first, and call the
+section tools only when you truly need the full text.
 
 ## Known limits
 

@@ -64,6 +64,7 @@ def test_export_wiki_data_writes_cache_posts(monkeypatch, tmp_path):
         "saved_collection_ids",
         "media_type",
         "code",
+        "image_urls",
     }
     assert isinstance(data["posts"][0]["tags"], list)
     assert data["posts"] == cache.cache_get_all()

@@ -536,13 +536,19 @@ def list_saved_folders() -> list:
 
 @mcp.tool()
 def index_saved_folder(folder: str, force: bool = False, limit: int = 0) -> dict:
-    """Ingest every post of one Instagram saved folder into the cache.
+    """Ingest Instagram saved posts into the cache.
 
-    Accepts the folder name, the collection URL, or the numeric collection id.
-    Processes posts sequentially and paginates until the folder is exhausted.
-    Pass limit > 0 to cap how many posts are processed (e.g. a quick first
-    run on a large folder). Returns {collection_id, total, new, skipped,
-    failed, seconds}.
+    folder="all" (case-insensitive) ingests the ENTIRE saved library in
+    one pass from the All Posts feed. This is the normal way to index a
+    whole library: it is faster than walking folders one by one, and
+    every item still carries saved_collection_ids, so folder membership
+    is preserved for later search_cache(folder=...) queries.
+    Any other value targets a single folder: its name, the collection
+    URL, or the numeric collection id.
+    Posts are processed sequentially and already-cached ones are
+    skipped unless force=true. Pass limit > 0 to cap how many posts are
+    processed (e.g. a quick first run on a large library). Returns
+    {collection_id, total, new, skipped, failed, seconds}.
     """
     return ingest.ingest_collection(folder, force=force, limit=limit)
 

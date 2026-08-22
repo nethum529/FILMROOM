@@ -240,6 +240,9 @@ def test_process_media_stores_full_record_for_video(monkeypatch):
     assert post["saved_collection_ids"] == ["18598519192007697"]
     assert post["needs_vision"] is False
     assert post["posted_at"] == "2026-08-14"
+    # Fresh rows always store a concrete segments value: [] (known absent,
+    # here because subtitles carry no timings) never NULL (pre-dates t10).
+    assert post["segments"] == []
 
 
 def test_process_media_skips_cached_posts_unless_force(monkeypatch):

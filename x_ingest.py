@@ -318,11 +318,11 @@ def process_tweet(tweet: dict, force: bool = False) -> dict:
         stats=stats or None,
         image_urls=image_urls,
         code="",
-        segments=segments or None,
+        segments=segments,
         slides_json=[
             {"index": i, "alt": "", "ocr": t}
             for i, t in enumerate(ocr_texts, start=1) if t
-        ] or None,
+        ],
     )
 
     # Same contract as ingest.py: summary at ingest, never fatal.

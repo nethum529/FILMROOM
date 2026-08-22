@@ -20,6 +20,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+from urllib.parse import urlparse
 
 PROFILE_ENV = "REEL_WATCHER_COOKIE_PROFILE"
 BROWSER_ENV = "REEL_WATCHER_BROWSER"
@@ -52,6 +53,20 @@ def _detect_browser() -> str | None:
         if any(shutil.which(b) for b in bins):
             return browser
     return None
+
+
+# Hosts whose yt-dlp extraction needs the browser session. Cookies break
+# YouTube ("The page needs to be reloaded"), so other hosts get none.
+_COOKIE_DOMAINS = ("instagram.com", "x.com", "twitter.com", "tiktok.com")
+
+
+def needs_cookies(url: str) -> bool:
+    """True when yt-dlp should receive cookie args for this URL."""
+    host = urlparse(url).netloc.lower().split(":", 1)[0]
+    return any(
+        host == domain or host.endswith("." + domain)
+        for domain in _COOKIE_DOMAINS
+    )
 
 
 def _scan_roots() -> list[str]:

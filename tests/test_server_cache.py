@@ -4,6 +4,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import cache
+import cookies
 import server
 
 
@@ -38,6 +39,23 @@ def test_get_transcript_returns_cached_content_without_rerunning_pipeline(monkey
     assert post["slides"] == ""
     assert post["source"] == "instagram"
     assert post["tags"] == ["coding"]
+
+
+def test_ytdlp_injects_cookies_only_for_cookie_hosts(monkeypatch):
+    monkeypatch.setattr(
+        cookies,
+        "_STATE",
+        {"spec": "firefox:/tmp/fake-profile", "profile_dir": "/tmp/fake-profile"},
+    )
+
+    yt = server._ytdlp("--print", "description", url="https://www.youtube.com/watch?v=1")
+    assert "--cookies-from-browser" not in yt
+
+    unknown = server._ytdlp("--print", "description", url="https://example.com/x")
+    assert "--cookies-from-browser" not in unknown
+
+    ig = server._ytdlp("--print", "description", url="https://www.instagram.com/reel/abc/")
+    assert ig[ig.index("--cookies-from-browser") + 1] == "firefox:/tmp/fake-profile"
 
 
 def test_search_cache_and_build_wiki_are_registered_mcp_tools(monkeypatch, tmp_path):

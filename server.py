@@ -48,9 +48,10 @@ _WHISPER_MODEL = "small" if _DEVICE == "cuda" else "base"
 # yt-dlp command
 # ---------------------------------------------------------------------------
 
-def _ytdlp(*args: str) -> list[str]:
+def _ytdlp(*args: str, url: str | None = None) -> list[str]:
     cmd = [sys.executable, "-m", "yt_dlp"]
-    cmd += cookies.ytdlp_cookie_args()
+    if url and cookies.needs_cookies(url):
+        cmd += cookies.ytdlp_cookie_args()
     return cmd + list(args)
 
 
@@ -101,7 +102,7 @@ def _clean_srt(content: str) -> str:
 
 def _get_caption(url: str) -> str:
     result = subprocess.run(
-        _ytdlp("--print", "description", url),
+        _ytdlp("--print", "description", url, url=url),
         capture_output=True, text=True,
     )
     return result.stdout.strip() if result.returncode == 0 else ""
@@ -121,6 +122,7 @@ def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
             "--write-auto-sub", "--sub-lang", lang,
             "--skip-download", "--convert-subs", "srt",
             "--output", out_template, url,
+            url=url,
         ),
         capture_output=True, text=True,
     )
@@ -131,7 +133,10 @@ def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
 
     audio_template = os.path.join(tmp, "audio.%(ext)s")
     result = subprocess.run(
-        _ytdlp("-x", "--audio-format", "mp3", "--output", audio_template, url),
+        _ytdlp(
+            "-x", "--audio-format", "mp3", "--output", audio_template, url,
+            url=url,
+        ),
         capture_output=True, text=True,
     )
 
@@ -186,7 +191,7 @@ def _list_videos_from_page(url: str) -> list[str]:
     if "instagram.com" in url and "/saved/" in url:
         return instagram.list_collection(url)
     result = subprocess.run(
-        _ytdlp("--flat-playlist", "--print", "webpage_url", url),
+        _ytdlp("--flat-playlist", "--print", "webpage_url", url, url=url),
         capture_output=True, text=True,
     )
     if result.returncode != 0:

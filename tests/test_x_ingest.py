@@ -233,3 +233,18 @@ def test_ingest_bookmarks_respects_limit(temp_cache, monkeypatch):
                         lambda folder_id=None: iter(fixture_tweets()))
     summary = x_ingest.ingest_bookmarks(limit=1)
     assert summary["total"] == 1
+
+
+def test_process_tweet_flags_vision_when_transcription_fails(temp_cache):
+    def explode(media, tmpdir):
+        raise RuntimeError("whisper unavailable")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(x_ingest, "transcribe_video", explode)
+    try:
+        record = x_ingest.process_tweet(NOTE_TWEET)
+    finally:
+        monkeypatch.undo()
+    assert record["status"] == "new"
+    url = "https://x.com/ataiiam/status/2090125716767773120"
+    assert cache.cache_get(url)["needs_vision"] is True

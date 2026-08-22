@@ -19,6 +19,17 @@ dependencies = [
     "ctranslate2>=4.0.0",
 ]
 
+[project.optional-dependencies]
+semantic = [
+    "sentence-transformers>=3.0.0",
+    "sqlite-vec>=0.1.6",
+]
+# Real CUDA 12 runtime for GPU whisper. CPU works without it.
+cuda = [
+    "nvidia-cublas-cu12>=12.0",
+    "nvidia-cudnn-cu12>=9.0",
+]
+
 [project.scripts]
 reel-watcher = "server:main"
 

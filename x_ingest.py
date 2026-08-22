@@ -324,6 +324,14 @@ def process_tweet(tweet: dict, force: bool = False) -> dict:
             for i, t in enumerate(ocr_texts, start=1) if t
         ] or None,
     )
+
+    # Same contract as ingest.py: summary at ingest, never fatal.
+    try:
+        import summarize
+
+        summarize.summarize_cached_post(url)
+    except Exception as exc:
+        log(f"summary generation failed for {rest_id}: {exc}")
     return {"status": "new", "url": url, "id": rest_id}
 
 

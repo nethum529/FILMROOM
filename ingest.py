@@ -662,6 +662,15 @@ def process_media(media: dict, force: bool = False, lang: str = "en") -> dict:
         segments=segments or None,
         slides_json=slide_records or None,
     )
+
+    # Summary is generated at ingest, never at query time, and must not
+    # be able to fail ingestion.
+    try:
+        import summarize
+
+        summarize.summarize_cached_post(url)
+    except Exception as exc:
+        log(f"summary generation failed for {code}: {exc}")
     return {"status": "new", "url": url, "code": code}
 
 

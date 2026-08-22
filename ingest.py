@@ -11,6 +11,7 @@ Pipeline per post (see ig_api_report.md):
 """
 
 import datetime
+import difflib
 import itertools
 import json
 import os
@@ -94,6 +95,11 @@ def _match_collection(collections: list[dict], lowered: str) -> dict | None:
     return partial[0] if partial else None
 
 
+def _closest_folder_names(ref: str, collections: list[dict], n: int = 3) -> list[str]:
+    names = [c["name"] for c in collections if c["name"]]
+    return difflib.get_close_matches(ref, names, n=n, cutoff=0.4)
+
+
 def resolve_collection(ref: str) -> dict:
     """Accepts folder name, collection URL, or numeric id.
 
@@ -125,9 +131,31 @@ def resolve_collection(ref: str) -> dict:
     _save_cached_collections(collections)
     match = _match_collection(collections, lowered)
     if match is None:
+        close = ", ".join(_closest_folder_names(ref, collections))
         names = ", ".join(c["name"] for c in collections)
-        raise RuntimeError(f"No saved folder matching {ref!r}. Folders: {names}")
+        hint = f" Closest: {close}." if close else ""
+        raise RuntimeError(
+            f"No saved folder matching {ref!r}.{hint} Folders: {names}"
+        )
     return match
+
+
+def collection_name_map() -> dict[str, str]:
+    """id -> folder name from the cached listing, refreshed when stale.
+
+    Used to show readable folder names next to search results. Never
+    raises: an unreachable refresh returns {} so search keeps working,
+    and ids with no known name are shown as-is by callers.
+    """
+    collections = _load_cached_collections()
+    if collections is None:
+        try:
+            collections = ig_api.list_collections()
+            _save_cached_collections(collections)
+        except Exception as exc:
+            log(f"could not refresh collection cache: {exc}")
+            return {}
+    return {c["id"]: c["name"] for c in collections}
 
 
 # ---------------------------------------------------------------------------

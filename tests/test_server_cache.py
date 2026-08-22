@@ -61,7 +61,7 @@ def test_ytdlp_injects_cookies_only_for_cookie_hosts(monkeypatch):
 def test_search_tools_are_registered_mcp_tools(monkeypatch, tmp_path, fake_embeddings):
     monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
 
-    def fake_hybrid_search(query, limit):
+    def fake_hybrid_search(query, limit, folder_id=None):
         return [{"url": "https://example.com/x", "score": 1.0}]
 
     monkeypatch.setattr(server.search, "hybrid_search", fake_hybrid_search)

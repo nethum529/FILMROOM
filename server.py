@@ -536,13 +536,21 @@ def list_saved_folders() -> list:
 
 @mcp.tool()
 def index_saved_folder(folder: str, force: bool = False, limit: int = 0) -> dict:
-    """Ingest every post of one Instagram saved folder into the cache.
+    """Ingest Instagram saved posts into the cache.
 
-    Accepts the folder name, the collection URL, or the numeric collection id.
-    Processes posts sequentially and paginates until the folder is exhausted.
-    Pass limit > 0 to cap how many posts are processed (e.g. a quick first
-    run on a large folder). Returns {collection_id, total, new, skipped,
-    failed, seconds}.
+    folder="all" (case-insensitive) ingests the ENTIRE saved library in
+    one pass from the All Posts feed. This is the normal way to index a
+    whole library: it is faster than walking folders one by one, and
+    every item still carries saved_collection_ids, so folder membership
+    is preserved for later search_cache(folder=...) queries.
+    Any other value targets a single folder: its name, the collection
+    URL, or the numeric collection id. The literal string "all" is
+    reserved and can never mean a folder name: if you have a real saved
+    folder named "all", index it by its numeric id instead.
+    Posts are processed sequentially and already-cached ones are
+    skipped unless force=true. Pass limit > 0 to cap how many posts are
+    processed (e.g. a quick first run on a large library). Returns
+    {collection_id, total, new, skipped, failed, seconds}.
     """
     return ingest.ingest_collection(folder, force=force, limit=limit)
 
@@ -605,7 +613,9 @@ def run_vision_pass(limit: int = 20, only_flagged: bool = True) -> str:
 
 
 @mcp.tool()
-def search_cache(query: str, limit: int = 20, mode: str = "hybrid") -> dict:
+def search_cache(
+    query: str, limit: int = 20, mode: str = "hybrid", folder: str = ""
+) -> dict:
     """Search cached transcript content. Returns snippets and metadata, never full text.
 
     Modes:
@@ -613,10 +623,22 @@ def search_cache(query: str, limit: int = 20, mode: str = "hybrid") -> dict:
     - keyword: SQLite FTS5 full-text search only
     - semantic: embedding similarity only
 
-    Each result has url, source, tags, score, and snippet. Use get_post(url)
-    to fetch the full content of a promising result.
+    folder restricts results to one Instagram saved folder by NAME
+    (case-insensitive, substring match also works; a collection URL or
+    numeric id is accepted too). An unknown folder name raises an error
+    listing the closest real folder names instead of silently returning
+    nothing. Every result carries folders: the NAMES of all saved
+    folders the post belongs to. Use get_post(url) to fetch the full
+    content of a promising result.
     """
     mode = mode if mode in ("hybrid", "keyword", "semantic") else "hybrid"
+
+    folder_id = None
+    matched_name = ""
+    if folder.strip():
+        collection = ingest.resolve_collection(folder)
+        folder_id = collection["id"]
+        matched_name = collection["name"]
 
     ready, reason = search.semantic_ready()
     semantic_info: dict = {"available": ready}
@@ -624,18 +646,25 @@ def search_cache(query: str, limit: int = 20, mode: str = "hybrid") -> dict:
         semantic_info["reason"] = reason
 
     if mode == "keyword":
-        results = search.keyword_search(query, limit)
+        results = search.keyword_search(query, limit, folder_id=folder_id)
     elif mode == "semantic":
-        results = search.semantic_search(query, limit) if ready else []
+        results = (
+            search.semantic_search(query, limit, folder_id=folder_id)
+            if ready
+            else []
+        )
     else:
-        results = search.hybrid_search(query, limit)
+        results = search.hybrid_search(query, limit, folder_id=folder_id)
 
-    return {
+    envelope: dict = {
         "query": query,
         "mode": mode,
         "semantic": semantic_info,
         "results": results,
     }
+    if folder_id is not None:
+        envelope["folder"] = {"requested": folder, "matched": matched_name}
+    return envelope
 
 
 @mcp.tool()

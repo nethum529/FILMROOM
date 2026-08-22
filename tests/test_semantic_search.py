@@ -53,7 +53,7 @@ def _seed_posts(monkeypatch, tmp_path):
 def test_hybrid_search_merges_fts_and_semantic_with_rrf(monkeypatch, tmp_path):
     _seed_posts(monkeypatch, tmp_path)
 
-    def fake_keyword(query, limit=20):
+    def fake_keyword(query, limit=20, folder_id=None):
         return [
             {
                 "url": "https://example.com/ai-tools",
@@ -71,7 +71,7 @@ def test_hybrid_search_merges_fts_and_semantic_with_rrf(monkeypatch, tmp_path):
             },
         ]
 
-    def fake_semantic(query, limit=20):
+    def fake_semantic(query, limit=20, folder_id=None):
         return [
             {
                 "url": "https://example.com/ai-tools",
@@ -168,7 +168,9 @@ def test_end_to_end_hybrid_with_fake_embeddings(monkeypatch, tmp_path, fake_embe
     urls = [r["url"] for r in hybrid]
     assert "https://example.com/ai-tools" in urls
     top = hybrid[0]
-    assert set(top) == {"url", "source", "creator", "tags", "score", "snippet"}
+    assert set(top) == {
+        "url", "source", "creator", "tags", "score", "snippet", "folders"
+    }
     assert len(top["snippet"]) <= search.SNIPPET_CHARS + 3
 
 

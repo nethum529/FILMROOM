@@ -11,6 +11,7 @@ Pipeline per post (see ig_api_report.md):
 """
 
 import datetime
+import difflib
 import itertools
 import json
 import os
@@ -94,6 +95,11 @@ def _match_collection(collections: list[dict], lowered: str) -> dict | None:
     return partial[0] if partial else None
 
 
+def _closest_folder_names(ref: str, collections: list[dict], n: int = 3) -> list[str]:
+    names = [c["name"] for c in collections if c["name"]]
+    return difflib.get_close_matches(ref, names, n=n, cutoff=0.4)
+
+
 def resolve_collection(ref: str) -> dict:
     """Accepts folder name, collection URL, or numeric id.
 
@@ -125,9 +131,31 @@ def resolve_collection(ref: str) -> dict:
     _save_cached_collections(collections)
     match = _match_collection(collections, lowered)
     if match is None:
+        close = ", ".join(_closest_folder_names(ref, collections))
         names = ", ".join(c["name"] for c in collections)
-        raise RuntimeError(f"No saved folder matching {ref!r}. Folders: {names}")
+        hint = f" Closest: {close}." if close else ""
+        raise RuntimeError(
+            f"No saved folder matching {ref!r}.{hint} Folders: {names}"
+        )
     return match
+
+
+def collection_name_map() -> dict[str, str]:
+    """id -> folder name from the cached listing, refreshed when stale.
+
+    Used to show readable folder names next to search results. Never
+    raises: an unreachable refresh returns {} so search keeps working,
+    and ids with no known name are shown as-is by callers.
+    """
+    collections = _load_cached_collections()
+    if collections is None:
+        try:
+            collections = ig_api.list_collections()
+            _save_cached_collections(collections)
+        except Exception as exc:
+            log(f"could not refresh collection cache: {exc}")
+            return {}
+    return {c["id"]: c["name"] for c in collections}
 
 
 # ---------------------------------------------------------------------------
@@ -656,14 +684,24 @@ def ingest_collection(
     lang: str = "en",
     limit: int | None = None,
 ) -> dict:
-    """Ingest every post of one saved folder. Sequential, paginated fully.
+    """Ingest every post of one saved folder, or the whole library at once.
 
-    limit caps the number of posts processed for a quick first run;
-    None ingests the whole folder.
+    ref="all" (case-insensitive) reads the All Posts saved feed in a
+    single pass instead of walking folders one by one. Items on that
+    feed carry saved_collection_ids just like per-folder feeds, so
+    folder membership is preserved. Any other ref resolves to one
+    folder via resolve_collection.
+
+    Sequential and paginated fully. limit caps the number of posts
+    processed for a quick first run; None ingests everything.
     """
-    collection = resolve_collection(ref)
-    collection_id = collection["id"]
-    log(f"ingesting collection {collection_id} ({collection['name'] or 'unnamed'})")
+    if str(ref).strip().lower() == "all":
+        collection_id = "all"
+        log("ingesting all saved posts")
+    else:
+        collection = resolve_collection(ref)
+        collection_id = collection["id"]
+        log(f"ingesting collection {collection_id} ({collection['name'] or 'unnamed'})")
 
     summary = {
         "collection_id": collection_id,
@@ -672,7 +710,11 @@ def ingest_collection(
     }
     started = time.time()
 
-    posts = ig_api.collection_posts(collection_id)
+    posts = (
+        ig_api.saved_posts()
+        if collection_id == "all"
+        else ig_api.collection_posts(collection_id)
+    )
     if limit:  # falsy for None, 0, and negatives: all mean no cap
         posts = itertools.islice(posts, limit)
     for media in posts:

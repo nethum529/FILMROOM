@@ -1,190 +1,77 @@
-![Python](https://img.shields.io/badge/python-3.10%2B-blue?style=flat-square) ![License](https://img.shields.io/badge/license-MIT-green?style=flat-square) ![MCP](https://img.shields.io/badge/MCP-server-purple?style=flat-square) ![GPU](https://img.shields.io/badge/Whisper-GPU%20accelerated-orange?style=flat-square)
+# reel-watcher
 
-> **Give your AI agent eyes (and ears) for short-form video.** Paste a URL, get text back.
+An MCP server that turns your Instagram saved posts and X bookmarks into
+text an agent can search. Agent only. There is no UI.
 
-An MCP server that reads YouTube, TikTok, Instagram Reels, carousels, and saved collections — no API keys, no logins to manage, no copy-pasting. It figures out the fastest path to text and takes it.
-
----
-
-## How it works
+## Pipeline
 
 ```
-                        ┌─────────────────────────────────────┐
-                        │           paste any URL             │
-                        └──────────────┬──────────────────────┘
-                                       │
-                                       ▼
-                          ┌────────────────────────┐
-                          │  captions available?   │  ◄── YouTube / Shorts
-                          └────────┬──────┬────────┘
-                                yes│      │no
-                                   │      ▼
-                                   │  ┌──────────────────────────────┐
-                                   │  │  yt-dlp → audio download     │  ◄── TikTok / Reels
-                                   │  └──────────────┬───────────────┘
-                                   │                 │
-                                   │                 ▼
-                                   │  ┌──────────────────────────────┐
-                                   │  │  Whisper (GPU if available)  │
-                                   │  └──────────────┬───────────────┘
-                                   │                 │
-                                   │        no video? (carousel)
-                                   │                 ▼
-                                   │  ┌──────────────────────────────┐
-                                   │  │  Scrapling + Firefox cookies │  ◄── image carousels
-                                   │  │  → tesseract OCR             │
-                                   │  └──────────────┬───────────────┘
-                                   │                 │
-                                   └────────┬────────┘
-                                            ▼
-                               ┌────────────────────────┐
-                               │  [Caption]             │
-                               │  [Transcript]          │
-                               │  [Slides]              │
-                               └────────────────────────┘
+Instagram saved folder, or X bookmarks
+      |  fetched through the private web APIs
+      |  (cookies from your logged in browser)
+      +-- audio --> Whisper on GPU --> transcript
+      +-- images --> tesseract OCR, then a vision
+      |              pass over the local claude CLI
+      v
+SQLite at ~/.cache/reel-watcher/transcripts.db
+      |
+      v
+search: FTS5 keyword plus bge-small-en-v1.5 vectors,
+merged by reciprocal rank fusion
+      |
+      v
+your agent over MCP
 ```
 
----
-
-## What you get
-
-```
-$ get_transcript("https://www.instagram.com/p/DZ4_iqYN_vD/")
-
-[Caption]
-28 qualified meetings with business owners every month
-
-[Transcript]
-I'm using Claude and cold email to give my life meaning, you know,
-and that's not an easy thing to do. I'm getting more meetings booked
-than I can imagine. It's the same process I use at a consulting firm
-that I was working at as a 22-year-old on a six-figure salary...
-```
-
-For saved collections:
-```
-$ get_transcripts_from_page("https://www.instagram.com/user/saved/my-list/123456/")
-
-[
-  { "url": "https://instagram.com/p/ABC", "content": "[Caption]\n...\n\n[Transcript]\n..." },
-  { "url": "https://instagram.com/p/DEF", "content": "[Caption]\n...\n\n[Slides]\n..." },
-  ...
-]
-```
-
----
-
-## Platform support
-
-| Platform | Needs cookies | Method | Tool |
-|---|---|---|---|
-| YouTube | no | caption extraction | `get_transcript` |
-| YouTube Shorts | no | caption extraction | `get_transcript` |
-| TikTok | no (public) | yt-dlp + Whisper | `get_transcript` |
-| Instagram Reels | yes | yt-dlp + Whisper | `get_transcript` |
-| Instagram Carousels | yes | Scrapling + OCR | `get_transcript` |
-| Instagram Saved Collections | yes | Scrapling + enumeration | `get_transcripts_from_page` |
-
-Cookies are read automatically from your Firefox profile. No exporting, no pasting.
-
----
+Whisper uses CUDA libraries from the installed nvidia pip wheels. Set
+REEL_WATCHER_CACHE to store the database somewhere else.
 
 ## Install
 
-**1. Clone and install**
 ```bash
 git clone https://github.com/nethum529/reel-watcher
 cd reel-watcher
-pip install -e ".[all]"
+pip install -e ".[semantic,cuda]"
+sudo apt install tesseract-ocr ffmpeg
 ```
 
-**2. Install the headless browser** (needed for Instagram saved collections)
-```bash
-python -m playwright install chromium
-```
+## Setup
 
-**3. Install tesseract** (needed for image carousel OCR)
-```bash
-# Ubuntu / Debian
-sudo apt install tesseract-ocr
+Log into instagram.com and x.com in a Firefox family browser. Zen works.
+The server reads that profile's session cookies. No API keys.
 
-# macOS
-brew install tesseract
-```
+The vision pass runs the local claude CLI. Be logged into Claude Code on
+the same machine.
 
-**4. Log into Instagram in Firefox** — the server reads your existing session automatically.
+Register the server:
 
----
-
-## Use with Claude Code (MCP)
-
-**Register the server:**
 ```bash
 claude mcp add reel-watcher python /path/to/reel-watcher/server.py
 ```
 
-**Then just talk to Claude:**
+## Tools
 
-```
-you:    summarize this reel for me: https://www.instagram.com/p/DZ4_iqYN_vD/
-claude: [calls get_transcript]
-        This is a cold email pitch by someone claiming to book 28 qualified
-        meetings/month using Claude to automate outreach. Classic lead magnet
-        funnel — free framework dropped in comments, paid service upsell.
+| Tool | Purpose |
+|---|---|
+| get_transcript | Text of one post URL: caption, transcript, slide text. |
+| get_transcripts_from_page | Text for a saved folder, profile, or playlist. |
+| list_saved_folders | Instagram saved folders with names, ids, and counts. |
+| index_saved_folder | Index one folder, or "all" for the whole library. |
+| list_x_bookmark_folders | X bookmark folders, if the account has them. |
+| index_x_bookmarks | Index all X bookmarks, or one folder by name. |
+| run_vision_pass | Describe post images with the local claude CLI. |
+| search_cache | Keyword, semantic, or hybrid; a folder name narrows results. |
+| get_post | Full cached record for one URL found by search_cache. |
+| reindex_search | Rebuild keyword and vector indexes after new posts arrive. |
+| health_check | Report on ffmpeg, tesseract, CUDA, cookies, and the database. |
 
-you:    read everything in my claude-code saved folder and tell me what's trending
-claude: [calls get_transcripts_from_page with saved collection URL]
-        Across 30 posts I'm seeing three clusters: (1) AI coding tools...
-```
+index_saved_folder("all") keeps every post's folder ids, so
+search_cache can filter by saved folder across the whole library.
 
----
+## Known limits
 
-## Auto-detection
-
-On startup the server figures out your setup without any config:
-
-- **GPU** — checks for CUDA via ctranslate2, uses `float16` on GPU and `int8` on CPU
-- **Browser** — tries Chrome, Chromium, Firefox, Edge in order
-- **Firefox profile** — searches standard locations on Linux and macOS
-- **Whisper model** — `small` on GPU, `base` on CPU
-
----
-
-## System requirements
-
-- Python 3.10+
-- Firefox (logged into Instagram)
-- `tesseract` CLI
-- NVIDIA GPU optional — CPU works, just slower (~1× realtime for Whisper)
-
----
-
-<details>
-<summary>🔧 GPU (CUDA 12) setup — optional, CPU works without it</summary>
-
-`ctranslate2` needs the CUDA 12 runtime (`libcublas.so.12` + cudnn). The
-easiest way to get the real libraries is the pip wheels:
-
-```bash
-pip install -e ".[cuda]"
-```
-
-That installs `nvidia-cublas-cu12` and `nvidia-cudnn-cu12`. On startup the
-server finds those libraries and re-execs itself once with them on
-`LD_LIBRARY_PATH`, so no manual environment setup is needed. Without the
-extra, ctranslate2 falls back to system CUDA libraries if present; on a CPU-only
-machine everything just runs on CPU.
-
-</details>
-
----
-
----
-
-## Known limitations
-
-- **Music / silent videos** — music-only reels are stored as `[music: title - artist]` placeholders flagged for the vision pass; no transcript is invented.
-- **Lyrics over talk** — if a loud track's own vocals drown out the speaker, whisper may transcribe those instead. Confidence stays high, so no quality gate catches it; vocal separation does not help either (sung voices survive demucs's vocals stem), which is why there is no second pass.
-- **Carousel OCR** — tesseract handles clean text slides fine, struggles with dark backgrounds and decorative fonts. Good enough for info-content, not for design posts.
-- **Private TikTok** — needs `--cookies-from-browser` support; public TikTok works without auth.
-- **Instagram rate limits** — hammering a large collection fast can get your session flagged. The sequential processing helps here.
+- X bookmark folders are often not available. The API returns an
+  authorization error for them. In that case index_x_bookmarks indexes
+  all bookmarks instead and says so.
+- Audio source separation was tested and dropped. Separating vocals from
+  music never improved a single transcript, so there is no second pass.

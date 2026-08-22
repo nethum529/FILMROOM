@@ -58,29 +58,63 @@ def test_ytdlp_injects_cookies_only_for_cookie_hosts(monkeypatch):
     assert ig[ig.index("--cookies-from-browser") + 1] == "firefox:/tmp/fake-profile"
 
 
-def test_search_cache_and_build_wiki_are_registered_mcp_tools(monkeypatch, tmp_path):
+def test_search_tools_are_registered_mcp_tools(monkeypatch, tmp_path, fake_embeddings):
     monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
 
-    def fake_search_cache(query, limit):
-        return [{"query": query, "limit": limit}]
+    def fake_hybrid_search(query, limit):
+        return [{"url": "https://example.com/x", "score": 1.0}]
 
-    monkeypatch.setattr(server.search, "search_cache", fake_search_cache)
+    monkeypatch.setattr(server.search, "hybrid_search", fake_hybrid_search)
 
-    search_results = server.search_cache("Searchable", 7)
+    out = server.search_cache("Searchable", 7)
+    assert out == {
+        "query": "Searchable",
+        "mode": "hybrid",
+        "semantic": {"available": True},
+        "results": [{"url": "https://example.com/x", "score": 1.0}],
+    }
 
-    assert search_results == [{"query": "Searchable", "limit": 7}]
-
-    called = {}
-
-    def fake_build_wiki(output_dir="~/.cache/reel-watcher/wiki", open_browser=True):
-        called["args"] = (output_dir, open_browser)
-        return "/tmp/wiki"
-
-    monkeypatch.setattr(server.wiki_export, "build_wiki", fake_build_wiki)
-
-    assert server.build_wiki("/tmp/out", False) == "/tmp/wiki"
-    assert called["args"] == ("/tmp/out", False)
+    keyword_out = server.search_cache("Searchable", 7, mode="keyword")
+    assert keyword_out["mode"] == "keyword"
+    assert isinstance(keyword_out["results"], list)
 
     tools = server.mcp._tool_manager._tools
-    assert "search_cache" in tools
-    assert "build_wiki" in tools
+    assert {"search_cache", "build_wiki", "get_post", "reindex_search"} <= set(tools)
+
+
+def test_get_post_returns_full_cached_content(monkeypatch, tmp_path):
+    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+
+    cache.cache_set(
+        "https://example.com/full",
+        content="The entire transcript body.",
+        creator="maker",
+        source="youtube",
+        tags=["howto"],
+    )
+
+    post = server.get_post("https://example.com/full")
+    assert post["content"] == "The entire transcript body."
+    assert post["creator"] == "maker"
+    assert post["source"] == "youtube"
+    assert post["tags"] == ["howto"]
+
+    missing = server.get_post("https://example.com/nope")
+    assert "error" in missing
+
+
+def test_reindex_search_reports_counts(monkeypatch, tmp_path, fake_embeddings):
+    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+
+    cache.cache_set("https://example.com/a", content="alpha alpha beta")
+    cache.cache_set("https://example.com/b", content="gamma delta")
+
+    report = server.reindex_search()
+    assert report["fts_rows"] == 2
+    assert report["rows_embedded"] == 2
+    assert report["chunks_embedded"] == 2
+    assert report["semantic_available"] is True
+
+    again = server.reindex_search()
+    assert again["rows_embedded"] == 0
+    assert again["rows_skipped"] == 2

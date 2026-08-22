@@ -82,7 +82,7 @@ def test_search_tools_are_registered_mcp_tools(monkeypatch, tmp_path, fake_embed
     assert {"search_cache", "get_post", "reindex_search"} <= set(tools)
 
 
-def test_get_post_returns_full_cached_content(monkeypatch, tmp_path):
+def test_get_post_returns_capped_brief(monkeypatch, tmp_path):
     monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
 
     cache.cache_set(
@@ -91,16 +91,52 @@ def test_get_post_returns_full_cached_content(monkeypatch, tmp_path):
         creator="maker",
         source="youtube",
         tags=["howto"],
+        transcript="The entire transcript body.",
+        summary="A short generated summary.",
+        key_points=["point one"],
+        quotes=["The entire transcript body."],
+        confidence="high",
+        summary_hash="h",
     )
 
-    post = server.get_post("https://example.com/full")
-    assert post["content"] == "The entire transcript body."
-    assert post["creator"] == "maker"
-    assert post["source"] == "youtube"
-    assert post["tags"] == ["howto"]
+    brief = server.get_post("https://example.com/full")
+    assert brief.creator == "maker"
+    assert brief.source == "youtube"
+    assert brief.tags == ["howto"]
+    assert brief.summary == "A short generated summary."
+    assert brief.summary_confidence == "high"
+    assert brief.available.transcript is True
+    assert brief.truncated == []
 
-    missing = server.get_post("https://example.com/nope")
-    assert "error" in missing
+    import pytest
+
+    with pytest.raises(ValueError, match="not in cache"):
+        server.get_post("https://example.com/nope")
+
+
+def test_get_post_slide_zero_and_negative_index_return_signal_not_error(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+
+    cache.cache_set(
+        "https://example.com/carousel",
+        content="[Slides]\n[Slide 1]\na\n\n[Slide 2]\nb",
+        slides="[Slide 1]\na\n\n[Slide 2]\nb",
+        slides_json=[
+            {"index": 1, "alt": "alt one", "ocr": "a"},
+            {"index": 2, "alt": "alt two", "ocr": "b"},
+        ],
+    )
+
+    for bad_index in (0, -3):
+        slide = server.get_post_slide("https://example.com/carousel", bad_index)
+        assert slide.available is False
+        assert slide.slide_count == 2
+        assert "slides are numbered 1 to 2" in slide.note
+    # A valid index still works after the guard.
+    ok = server.get_post_slide("https://example.com/carousel", 2)
+    assert ok.available is True and ok.alt == "alt two"
 
 
 def test_reindex_search_reports_counts(monkeypatch, tmp_path, fake_embeddings):

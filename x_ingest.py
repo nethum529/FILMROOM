@@ -192,12 +192,13 @@ def download_media(url: str, dest: str) -> None:
                     handle.write(chunk)
 
 
-def transcribe_video(media: dict, tmpdir: str) -> tuple[str, int]:
-    """Download the mp4, extract audio, Whisper it. Returns (text, needs_vision).
+def transcribe_video(media: dict, tmpdir: str) -> tuple[str, int, list]:
+    """Download the mp4, extract audio, Whisper it.
 
-    X has no subtitle tracks, so the ladder is a single Whisper pass with
-    VAD. No speech detected means "[no speech]" and a vision flag so the
-    vision pass can look for on-screen text.
+    Returns (text, needs_vision, segments). X has no subtitle tracks, so
+    the ladder is a single Whisper pass with VAD. No speech detected
+    means "[no speech]" and a vision flag so the vision pass can look
+    for on-screen text.
     """
     url = best_video_url(media)
     if not url:
@@ -206,10 +207,10 @@ def transcribe_video(media: dict, tmpdir: str) -> tuple[str, int]:
     download_media(url, video_path)
 
     audio_path = ingest.extract_audio(video_path, tmpdir) or video_path
-    transcript, _logprob = ingest.transcribe_audio(audio_path)
-    if not transcript.strip():
-        return "[no speech]", 1
-    return transcript, 0
+    result = ingest.transcribe_audio(audio_path)
+    if not result.text.strip():
+        return "[no speech]", 1, []
+    return result.text, 0, result.segments
 
 
 # ---------------------------------------------------------------------------
@@ -275,13 +276,16 @@ def process_tweet(tweet: dict, force: bool = False) -> dict:
     transcript = ""
     needs_vision = 0
     ocr_texts: list[str] = []
+    segments: list = []
 
     with tempfile.TemporaryDirectory(prefix="reel-watcher-x-") as tmpdir:
         for index, media in enumerate(media_items(content_tweet)):
             media_type = media.get("type")
             if media_type == "video":
                 try:
-                    transcript, needs_vision = transcribe_video(media, tmpdir)
+                    transcript, needs_vision, segments = transcribe_video(
+                        media, tmpdir
+                    )
                 except Exception as exc:
                     # No transcript, but the poster frame may still hold
                     # text worth describing in the vision pass.
@@ -314,7 +318,20 @@ def process_tweet(tweet: dict, force: bool = False) -> dict:
         stats=stats or None,
         image_urls=image_urls,
         code="",
+        segments=segments,
+        slides_json=[
+            {"index": i, "alt": "", "ocr": t}
+            for i, t in enumerate(ocr_texts, start=1) if t
+        ],
     )
+
+    # Same contract as ingest.py: summary at ingest, never fatal.
+    try:
+        import summarize
+
+        summarize.summarize_cached_post(url)
+    except Exception as exc:
+        log(f"summary generation failed for {rest_id}: {exc}")
     return {"status": "new", "url": url, "id": rest_id}
 
 

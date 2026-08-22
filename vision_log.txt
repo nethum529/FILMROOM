@@ -1,0 +1,51 @@
+T7 vision pass - status log
+===========================
+
+INVESTIGATION
+[1] Path chosen: shell out to the claude CLI non-interactively. Verified
+    live before building anything:
+      echo "<prompt>" | claude -p --allowedTools Read
+    Prompt goes through stdin; image paths are listed inline as
+    "Image N: /abs/path"; the Read tool opens them.
+    OAuth session comes from ~/.claude/.credentials.json, no API key.
+    Gotchas: variadic flags swallow a trailing bare prompt argument;
+    --allowedTools Read is required for file access; no
+    claude_agent_sdk installed, not needed.
+
+BUILD
+[2] vision.py describe_images(sources, prompt, timeout, use_cache=True)
+    batches of 4 images per CLI call, one retry on transient failure,
+    180s timeout, RuntimeErrors for missing CLI / missing login.
+[3] Result cache keyed by sha256 of netloc + URL path, query string
+    stripped: Instagram CDN URLs rotate signed params (_nc_gid, oh),
+    full-URL hashes never hit. Local files key on normalized path.
+    Key is computed before any download, temp paths never involved.
+[4] needs_vision trusts the flag ingest records (music reels,
+    low-confidence transcripts), plus garbage/empty OCR heuristics.
+[5] Image URLs come from ingest.collect_image_urls via
+    ig_api.best_image_url (carousel slides, video cover or first frame,
+    single image), stored as JSON in the image_urls column through the
+    guarded migration table in cache.py. Headless browser scrape stays
+    only as a warned last-resort fallback.
+
+LIVE CHECKS
+[6] Two real carousel slides described in one call, verbatim text plus
+    description, 13.8s (reviewer reproduced independently).
+[7] Scratch-database end-to-end after the image_urls fix:
+    - ingested 3 real saved carousels (7, 7, 10 slides); each row got a
+      populated image_urls JSON column, zero browser
+    - run_vision_pass(limit=1, only_flagged=False) processed a post with
+      no chromium error and no fallback warning
+    - vision text stored in vision column and appended to content;
+      searching "grainy" (present only in the vision column) returns
+      both described posts
+[8] Cache hit latency: second call on same carousel returns instantly
+    (12.2s first call vs 0.0s cached).
+
+KNOWN LIMITS
+[9] Flagging is conservative: on folders where tesseract succeeded
+    everywhere, only_flagged=true does nothing by design; the tool
+    message says so and points at only_flagged=false.
+[10] tests/test_cuda_compat.py and semantic-search tests fail on
+     machines without the cuda / semantic extras installed; unrelated
+     to this branch (verified identical failures at HEAD).

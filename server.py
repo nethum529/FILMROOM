@@ -288,9 +288,61 @@ def get_transcripts_from_page(url: str, lang: str = "en") -> list:
 
 
 @mcp.tool()
-def search_cache(query: str, limit: int = 20) -> list:
-    """Search cached transcript content and return matching posts."""
-    return search.search_cache(query, limit)
+def search_cache(query: str, limit: int = 20, mode: str = "hybrid") -> dict:
+    """Search cached transcript content. Returns snippets and metadata, never full text.
+
+    Modes:
+    - hybrid (default): keyword + semantic matches merged with reciprocal rank fusion
+    - keyword: SQLite FTS5 full-text search only
+    - semantic: embedding similarity only
+
+    Each result has url, source, tags, score, and snippet. Use get_post(url)
+    to fetch the full content of a promising result.
+    """
+    mode = mode if mode in ("hybrid", "keyword", "semantic") else "hybrid"
+
+    ready, reason = search.semantic_ready()
+    semantic_info: dict = {"available": ready}
+    if not ready:
+        semantic_info["reason"] = reason
+
+    if mode == "keyword":
+        results = search.keyword_search(query, limit)
+    elif mode == "semantic":
+        results = search.semantic_search(query, limit) if ready else []
+    else:
+        results = search.hybrid_search(query, limit)
+
+    return {
+        "query": query,
+        "mode": mode,
+        "semantic": semantic_info,
+        "results": results,
+    }
+
+
+@mcp.tool()
+def get_post(url: str) -> dict:
+    """Get the full cached content for one post found via search_cache.
+
+    Returns the complete record: content, caption, transcript, slides,
+    creator, tags, source, and fetch metadata. Use this to drill into a
+    post after finding it with search_cache.
+    """
+    post = cache.cache_get(url)
+    if post is None:
+        return {"error": f"not in cache: {url}"}
+    return post
+
+
+@mcp.tool()
+def reindex_search() -> dict:
+    """Rebuild search indexes: embed any cached posts missing vectors.
+
+    Run this after bulk imports or when search results seem to miss recent
+    saves. Reports how many rows were embedded or skipped per indexer.
+    """
+    return search.reindex_search()
 
 
 @mcp.tool()

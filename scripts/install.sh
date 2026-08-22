@@ -14,7 +14,7 @@ set -eu
 
 REPO_URL="${FILMROOM_REPO_URL:-https://github.com/nethum529/Filmroom.git}"
 BRANCH="${FILMROOM_BRANCH:-main}"
-EXTRAS="${FILMROOM_EXTRAS:-semantic}"
+EXTRAS="${FILMROOM_EXTRAS-semantic}"
 MCP_NAME="${FILMROOM_MCP_NAME:-filmroom}"
 INSTALL_DIR="${1:-${FILMROOM_DIR:-$HOME/.local/share/filmroom}}"
 VENV="$INSTALL_DIR/.venv"

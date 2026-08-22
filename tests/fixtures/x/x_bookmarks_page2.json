@@ -1012,17 +1012,6 @@
         },
         "entryId": "cursor-top-1873782240832837481",
         "sortIndex": "1873782240832837481"
-       },
-       {
-        "content": {
-         "__typename": "TimelineTimelineCursor",
-         "cursorType": "Bottom",
-         "entryType": "TimelineTimelineCursor",
-         "stopOnEmptyResponse": true,
-         "value": "HBaKterYy5+h/jMAAA=="
-        },
-        "entryId": "cursor-bottom-1873007605535558980",
-        "sortIndex": "1873007605535558980"
        }
       ],
       "type": "TimelineAddEntries"

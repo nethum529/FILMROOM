@@ -5,6 +5,8 @@ import importlib.util
 import os
 import types
 
+import pytest
+
 import cuda_compat
 
 
@@ -137,3 +139,53 @@ def test_lib_dirs_swallows_broken_specs(monkeypatch):
 
     monkeypatch.setattr(cuda_compat.importlib.util, "find_spec", broken_find_spec)
     assert cuda_compat._lib_dirs() == []
+
+
+@pytest.mark.parametrize("argv0", ["-c", "-"])
+def test_ensure_skips_reexec_for_inline_invocations(monkeypatch, tmp_path, argv0):
+    """`python -c` / `python -` have no script name in argv, so a re-exec
+    would lose the program text and kill the process."""
+    lib = tmp_path / "cublas" / "lib"
+    lib.mkdir(parents=True)
+    monkeypatch.setattr(
+        cuda_compat.importlib.util,
+        "find_spec",
+        lambda name: _fake_spec(name, str(tmp_path / "cublas"))
+        if name.startswith("nvidia.")
+        else None,
+    )
+    monkeypatch.setattr(cuda_compat.sys, "argv", [argv0])
+    monkeypatch.delenv("__REEL_WATCHER_RESTARTED", raising=False)
+    monkeypatch.delenv("LD_LIBRARY_PATH", raising=False)
+    exec_calls = []
+    monkeypatch.setattr(cuda_compat.os, "execve", lambda *a: exec_calls.append(a))
+
+    cuda_compat.ensure()
+
+    assert exec_calls == []
+
+
+def test_ensure_still_reexecs_for_script_runs(monkeypatch, tmp_path):
+    """A normal `python server.py` run keeps the re-exec behavior."""
+    lib = tmp_path / "cublas" / "lib"
+    lib.mkdir(parents=True)
+    monkeypatch.setattr(
+        cuda_compat.importlib.util,
+        "find_spec",
+        lambda name: _fake_spec(name, str(tmp_path / "cublas"))
+        if name.startswith("nvidia.")
+        else None,
+    )
+    monkeypatch.setattr(cuda_compat.sys, "argv", ["server.py"])
+    monkeypatch.delenv("__REEL_WATCHER_RESTARTED", raising=False)
+    monkeypatch.delenv("LD_LIBRARY_PATH", raising=False)
+    captured = {}
+    monkeypatch.setattr(
+        cuda_compat.os,
+        "execve",
+        lambda exe, argv, env: captured.update(argv=argv, env=env),
+    )
+
+    cuda_compat.ensure()
+
+    assert str(lib) in captured["env"]["LD_LIBRARY_PATH"].split(os.pathsep)

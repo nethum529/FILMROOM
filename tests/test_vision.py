@@ -5,6 +5,7 @@ import sqlite3
 import pytest
 
 import cache
+import ingest
 import vision
 
 
@@ -17,6 +18,8 @@ def tmp_cache(tmp_path, monkeypatch):
 
 
 def _insert_post(db, url, *, source="instagram", transcript="", slides="", content="x"):
+    import time as _time
+
     with sqlite3.connect(db) as conn:
         conn.execute(
             """
@@ -27,7 +30,7 @@ def _insert_post(db, url, *, source="instagram", transcript="", slides="", conte
             """,
             (
                 url, "", source, "", transcript, slides, content,
-                "", None, None, "[]", 1, 30,
+                "", None, None, "[]", int(_time.time()), 30,
             ),
         )
 
@@ -190,14 +193,129 @@ def test_looks_like_garbage():
 
 def test_needs_vision_flags():
     music_reel = {"transcript": "", "slides": ""}
-    garbage_ocr = {"transcript": "some speech", "slides": "\x0c@@\x0c"}
+    garbage_ocr = {"transcript": "some speech", "slides": "\x0c~@#%\x0c"}
     healthy_carousel = {"transcript": "", "slides": "Step 1: do the thing"}
     healthy_reel = {"transcript": "hello world", "slides": ""}
+    ingest_flagged = {
+        "transcript": "[music: Summer - artist]", "slides": "",
+        "needs_vision": 1,
+    }
 
     assert vision.needs_vision(music_reel)
     assert vision.needs_vision(garbage_ocr)
     assert not vision.needs_vision(healthy_carousel)
     assert not vision.needs_vision(healthy_reel)
+    assert vision.needs_vision(ingest_flagged)  # ingest flag trusted
+
+
+# ---------------------------------------------------------------------------
+# Stored image_urls (no headless browser in the happy path)
+# ---------------------------------------------------------------------------
+
+def test_get_image_urls_parses_stored_json_without_browser(
+    tmp_cache, monkeypatch
+):
+    _insert_post(tmp_cache, "https://www.instagram.com/p/bbb/",
+                 content="x")
+    with sqlite3.connect(tmp_cache) as conn:
+        conn.execute(
+            "UPDATE transcripts SET image_urls = ? WHERE url = ?",
+            ('["https://cdn/slide1.jpg", "https://cdn/slide2.jpg"]',
+             "https://www.instagram.com/p/bbb/"),
+        )
+
+    import instagram
+
+    def no_browser(url):
+        raise AssertionError("headless browser must not be used")
+
+    monkeypatch.setattr(instagram, "get_carousel_image_urls", no_browser)
+    post = cache.cache_get("https://www.instagram.com/p/bbb/")
+    assert vision.get_image_urls(post) == [
+        "https://cdn/slide1.jpg",
+        "https://cdn/slide2.jpg",
+    ]
+
+
+def test_get_image_urls_warns_when_falling_back(tmp_cache, monkeypatch, capsys):
+    _insert_post(tmp_cache, "https://www.instagram.com/p/old/", content="x")
+
+    import instagram
+
+    monkeypatch.setattr(
+        instagram, "get_carousel_image_urls",
+        lambda url: ["https://cdn/scraped.jpg"],
+    )
+    post = cache.cache_get("https://www.instagram.com/p/old/")
+    urls = vision.get_image_urls(post)
+
+    assert urls == ["https://cdn/scraped.jpg"]
+    err = capsys.readouterr().err
+    assert "WARNING" in err and "image_urls" in err
+
+
+def test_collect_image_urls_from_media_dict():
+    carousel = {
+        "media_type": 8,
+        "carousel_media": [
+            {"image_versions2": {"candidates": [
+                {"url": "https://cdn/s1_small.jpg", "width": 320, "height": 320},
+                {"url": "https://cdn/s1_big.jpg", "width": 1440, "height": 1800},
+            ]}},
+            {"image_versions2": {"candidates": [
+                {"url": "https://cdn/s2_big.jpg", "width": 1440, "height": 1800},
+            ]}},
+        ],
+    }
+    video = {
+        "media_type": 2,
+        "image_versions2": {"candidates": [
+            {"url": "https://cdn/cover.jpg", "width": 720, "height": 1280},
+        ]},
+        "additional_candidates": {},
+    }
+    video_no_cover = {
+        "media_type": 2,
+        "image_versions2": {"candidates": [],
+                            "additional_candidates": {"first_frame": {
+                                "url": "https://cdn/frame.jpg",
+                                "width": 640, "height": 1138,
+                            }}},
+    }
+    single = {"media_type": 1, "image_versions2": {"candidates": [
+        {"url": "https://cdn/photo.jpg", "width": 1080, "height": 1350},
+    ]}}
+
+    assert ingest.collect_image_urls(carousel) == [
+        "https://cdn/s1_big.jpg", "https://cdn/s2_big.jpg",
+    ]
+    assert ingest.collect_image_urls(video) == ["https://cdn/cover.jpg"]
+    assert ingest.collect_image_urls(video_no_cover) == ["https://cdn/frame.jpg"]
+    assert ingest.collect_image_urls(single) == ["https://cdn/photo.jpg"]
+
+
+def test_ingest_stores_image_urls_roundtrip(tmp_cache):
+    media = {
+        "code": "abc123", "media_type": 8, "taken_at": None,
+        "caption": {}, "user": {},
+        "carousel_media": [
+            {
+                "image_versions2": {"candidates": [
+                    {"url": f"https://cdn/s{i}.jpg", "width": 100},
+                ]},
+            }
+            for i in range(3)
+        ],
+        "saved_collection_ids": [],
+    }
+    ingest.process_media(media)
+
+    post = cache.cache_get("https://www.instagram.com/p/abc123/")
+    assert post["image_urls"] == [
+        "https://cdn/s0.jpg",
+        "https://cdn/s1.jpg",
+        "https://cdn/s2.jpg",
+    ]
 
 
 # ---------------------------------------------------------------------------

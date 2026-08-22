@@ -58,6 +58,11 @@ def ensure() -> None:
     missing = [d for d in dirs if d not in current.split(os.pathsep)]
     if not missing:
         return
+    if sys.argv[0] in ("-c", "-"):
+        # Started as `python -c "..."` or `python -` (piped script). Here
+        # argv has no script name and re-executing would lose the program
+        # text, killing the process. Skip the restart and run as-is.
+        return
     if _RESTART_FLAG in os.environ:
         # Already re-executed once; nothing more we can do.
         return

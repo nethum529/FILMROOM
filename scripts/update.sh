@@ -14,7 +14,7 @@
 set -eu
 
 BRANCH="${FILMROOM_BRANCH:-main}"
-EXTRAS="${FILMROOM_EXTRAS:-semantic}"
+EXTRAS="${FILMROOM_EXTRAS-semantic}"
 INSTALL_DIR="${1:-${FILMROOM_DIR:-$HOME/.local/share/filmroom}}"
 VENV="$INSTALL_DIR/.venv"
 

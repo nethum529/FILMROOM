@@ -55,7 +55,7 @@ def _no_sleep(monkeypatch):
 
 
 def test_code_to_pk_report_sample():
-    assert ig_api.code_to_pk("BaAaAaAaAaA") == 3963817986500087847
+    assert ig_api.code_to_pk("BaAaAaAaAaA") == 1621410242986772096
 
 
 def test_code_to_pk_round_trips_short_codes():

@@ -44,7 +44,7 @@
                "id": "VXNlcjoxMDMxNjcwMzEwODg0NTczMTg0",
                "is_blue_verified": true,
                "location": {
-                "location": "San Francisco, CA"
+                "location": "synthetic profile text"
                },
                "media_permissions": {
                 "can_media_tag": true
@@ -70,7 +70,7 @@
                 "rest_id": "1619539159911366658"
                },
                "profile_bio": {
-                "description": "16\u5e74\u8fdb\u5165\u5e01\u5708\uff0c\u2764\ufe0fNFT \u2764\ufe0fBNB\uff0cBuilding @Boredbrain_",
+                "description": "synthetic profile text",
                 "entities": {
                  "description": {}
                 }
@@ -138,8 +138,8 @@
                "symbols": [],
                "urls": [
                 {
-                 "display_url": "github.com/testorg/Voic\u2026",
-                 "expanded_url": "https://github.com/testorg/VoiceStudio",
+                 "display_url": "example.com/testorg/testr\u2026",
+                 "expanded_url": "https://example.com/testorg/testrepo",
                  "indices": [
                   496,
                   519
@@ -266,8 +266,8 @@
               ],
               "urls": [
                {
-                "display_url": "github.com/testorg/Voic\u2026",
-                "expanded_url": "https://github.com/testorg/VoiceStudio",
+                "display_url": "example.com/testorg/testr\u2026",
+                "expanded_url": "https://example.com/testorg/testrepo",
                 "indices": [
                  123,
                  146
@@ -378,7 +378,7 @@
              },
              "favorite_count": 3200,
              "favorited": false,
-             "full_text": "\u5144\u5f1f\u4eec\uff0c\u8fd9\u4e2a\u58f0\u97f3\u514b\u9686\u6211\u7528\u5b8c\u771f\u7684\u723d\u5230\u5929\u4e86\u3002\n\n\u6211\u968f\u624b\u622a\u4e86\u81ea\u5df1 8 \u79d2\u8bf4\u8bdd\u5f55\u97f3\uff0c\u4e22\u8fdb\u53bb\u4e00\u8dd1\uff0c\u51fa\u6765\u90a3\u4e00\u4e0b\uff0c\u8bed\u6c14\u3001\u505c\u987f\u3001\u90a3\u79cd\u6b20\u6b20\u7684\u52b2\u513f\uff0c\u771f\u50cf\u6211\u672c\u4eba\u5728\u5634\u786c\u3002\n\n\u5173\u952e\u8fd8\u80fd\u672c\u5730\u8dd1\uff0c\u4e0d\u7528\u628a\u97f3\u9891\u4f20\u51fa\u53bb\u3002\n\n\u6211\u8bd5\u5b8c\u7b2c\u4e00\u53cd\u5e94\u4e0d\u662f\u725b\u903c\uff0c\u662f\u4ee5\u540e\u8bed\u97f3\u4e5f\u522b\u592a\u4fe1\u4e86\u3002\n\n\u94fe\u63a5\uff1a\nhttps://t.co/r8xxKiCGun https://t.co/K0x4o3Qa0I",
+             "full_text": "\u7b2c\u4e09\u6761\u6d4b\u8bd5\u5185\u5bb9\uff0c\u7528\u4e8e\u9a8c\u8bc1\u975e ASCII \u6587\u672c\u7684\u89e3\u6790\u3002\u94fe\u63a5\uff1ahttps://t.co/r8xxKiCGun https://t.co/K0x4o3Qa0I",
              "id_str": "1800000000000000001",
              "is_quote_status": false,
              "lang": "zh",
@@ -473,7 +473,7 @@
                 "rest_id": "1682480824908910593"
                },
                "profile_bio": {
-                "description": "CEO @TestOrgAccount\ud83e\ude81 | ex-@Meta | Author of PsyPhy (experimentally testable physics theory of consciousness) |  Physics BA & MSc @Penn",
+                "description": "synthetic profile text",
                 "entities": {
                  "description": {},
                  "url": {
@@ -726,7 +726,7 @@
              },
              "favorite_count": 2937,
              "favorited": false,
-             "full_text": "\ud83c\udf89 Introducing \ud835\ude7e\ud835\ude99\ud835\ude8e\ud835\ude97 \ud835\ude71\ud835\ude98\ud835\ude9d\n\nAn open source Grok Bot that works with ANY agent harness, designed for real companies.\n\nIt includes:\n\n- AI Coworkers\n- Generative UI\n- Computer use (remote/local)\n- Agent-human handoffs\n- Full data recording, owned by you\n\nRepo \u2192 https://t.co/7UuVoRkc40",
+             "full_text": "Second synthetic post used by the fixtures. https://t.co/7UuVoRkc40",
              "id_str": "1800000000000000002",
              "is_quote_status": true,
              "lang": "en",
@@ -831,7 +831,7 @@
                   "rest_id": "1457812151377305606"
                  },
                  "profile_bio": {
-                  "description": "Building SpaceXAI, via Cursor team",
+                  "description": "synthetic profile text",
                   "entities": {
                    "description": {},
                    "url": {
@@ -916,7 +916,7 @@
                "entities": {},
                "favorite_count": 667,
                "favorited": false,
-               "full_text": "Grok Bot will be the breakout AI product of 2026\n\nIdeas for early users looking to ride the wave:\n\u2022\u00a0Start a Grok Bot use-cases newsletter\u2028\u2022\u00a0Host a Grok Bot meetup or run a build night\u2028\u2022\u00a0Publish a YouTube tutorial or X guide\u2028\u2022 Post your own bot setup\u2028\u2022 Start a",
+               "full_text": "\u7b2c\u4e09\u6761\u6d4b\u8bd5\u5185\u5bb9\uff0c\u7528\u4e8e\u9a8c\u8bc1\u975e ASCII \u6587\u672c\u7684\u89e3\u6790\u3002\u94fe\u63a5\uff1ahttps://t.co/r8xxKiCGun",
                "id_str": "2090058746491756677",
                "is_quote_status": false,
                "lang": "en",
@@ -1041,7 +1041,7 @@
                "id": "VXNlcjoxMzU5MDM3MDkyMDE4MzYwMzIx",
                "is_blue_verified": true,
                "location": {
-                "location": "Book an intro call \u2192"
+                "location": "synthetic profile text"
                },
                "media_permissions": {
                 "can_media_tag": true
@@ -1065,7 +1065,7 @@
                 "rest_id": "1549724404443226112"
                },
                "profile_bio": {
-                "description": "\u2301 Product design, websites and branding.\n\u2301 Open for projects, DM me. \ud83d\udce5",
+                "description": "synthetic profile text",
                 "entities": {
                  "description": {},
                  "url": {
@@ -1930,7 +1930,7 @@
              },
              "favorite_count": 106,
              "favorited": false,
-             "full_text": "Bad backgrounds are killing your designs.\n\n200+ premium AI backgrounds.\n\nFree. Instant access.\n\nGrab them below. \u2193 https://t.co/nRZ7YBiQFN",
+             "full_text": "Fourth synthetic post, deliberately short. https://t.co/nRZ7YBiQFN",
              "id_str": "2090524780156043602",
              "is_quote_status": false,
              "lang": "en",

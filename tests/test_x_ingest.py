@@ -76,7 +76,7 @@ def test_tweet_text_falls_back_to_full_text():
 def test_expand_links_replaces_tco_in_cjk_text_without_corruption():
     raw = x_ingest.tweet_text(GROK_TWEET)
     expanded = x_ingest.expand_links(raw, x_ingest.entities_urls(GROK_TWEET))
-    assert "https://github.com/testorg/VoiceStudio" in expanded
+    assert "https://example.com/testorg/testrepo" in expanded
     assert "t.co" not in expanded
     # The Chinese prose around the link must survive byte for byte.
     assert raw.replace("https://t.co/r8xxKiCGun", "").strip().startswith(
@@ -176,7 +176,7 @@ def test_process_tweet_writes_full_cache_row(temp_cache):
     ]
     content = post["content"]
     assert "[Tweet]" in content
-    assert "https://github.com/testorg/VoiceStudio" in content
+    assert "https://example.com/testorg/testrepo" in content
     assert "[Translation]" in content
     assert "[Stats] likes 3200, reposts 683" in content
     assert "[Images]" in content and "OCR:" in content

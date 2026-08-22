@@ -22,5 +22,12 @@ dependencies = [
 [project.scripts]
 reel-watcher = "server:main"
 
+[project.optional-dependencies]
+# Real CUDA 12 runtime for GPU whisper. CPU works without it.
+cuda = [
+    "nvidia-cublas-cu12>=12.0",
+    "nvidia-cudnn-cu12>=9.0",
+]
+
 [tool.hatch.build.targets.wheel]
 packages = ["."]

@@ -91,7 +91,9 @@ class Slide(BaseModel):
     """One carousel slide (or video cover): alt text, OCR, vision pass."""
 
     url: str
-    index: int = Field(ge=1, description="1-based slide number.")
+    # No ge=1 here on purpose: an agent will pass 0 or negatives, and the
+    # tool answers with available=false instead of a validation traceback.
+    index: int = Field(description="1-based slide number.")
     slide_count: int
     alt: str = ""
     ocr: str = ""

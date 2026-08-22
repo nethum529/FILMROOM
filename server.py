@@ -25,6 +25,8 @@ import cookies
 import ig_api
 import ingest
 import instagram
+import output_config as _cfg
+import output_schemas as schemas
 import search
 import tagging
 import vision
@@ -604,17 +606,33 @@ def run_vision_pass(limit: int = 20, only_flagged: bool = True) -> str:
     return "\n".join(lines)
 
 
+def _cap_snippet(text: str) -> str:
+    """Word-boundary cut of a search snippet to the configured budget."""
+    limit = _cfg.SEARCH_SNIPPET_MAX_CHARS
+    text = text or ""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    if " " in cut:
+        cut = cut[: cut.rfind(" ")]
+    return cut.rstrip(" ,;:") + "..."
+
+
 @mcp.tool()
 def search_cache(query: str, limit: int = 20, mode: str = "hybrid") -> dict:
     """Search cached transcript content. Returns snippets and metadata, never full text.
+
+    CHEAP first step: snippets are capped at SEARCH_SNIPPET_MAX_CHARS
+    (default 200) characters, so scan many results here and only then
+    drill into promising posts with get_post (capped overview, call it
+    first), escalating to get_post_section for exact wording.
 
     Modes:
     - hybrid (default): keyword + semantic matches merged with reciprocal rank fusion
     - keyword: SQLite FTS5 full-text search only
     - semantic: embedding similarity only
 
-    Each result has url, source, tags, score, and snippet. Use get_post(url)
-    to fetch the full content of a promising result.
+    Each result has url, source, tags, score, and snippet.
     """
     mode = mode if mode in ("hybrid", "keyword", "semantic") else "hybrid"
 
@@ -634,22 +652,337 @@ def search_cache(query: str, limit: int = 20, mode: str = "hybrid") -> dict:
         "query": query,
         "mode": mode,
         "semantic": semantic_info,
-        "results": results,
+        "results": [
+            {**r, "snippet": _cap_snippet(r["snippet"])} if "snippet" in r else r
+            for r in results
+        ],
     }
 
 
-@mcp.tool()
-def get_post(url: str) -> dict:
-    """Get the full cached content for one post found via search_cache.
+# ---------------------------------------------------------------------------
+# Structured post tools (t10): one capped default, three uncapped escalations
+# ---------------------------------------------------------------------------
 
-    Returns the complete record: content, caption, transcript, slides,
-    creator, tags, source, and fetch metadata. Use this to drill into a
-    post after finding it with search_cache.
+def _cached_post_or_raise(url: str) -> dict:
+    """Cache row for the structured read tools; X URLs normalized.
+
+    Raises instead of ingesting: these tools are cheap database reads.
     """
     post = cache.cache_get(url)
+    if post is None and _is_x_status_url(url):
+        post = cache.cache_get(_normalize_x_status_url(url))
     if post is None:
-        return {"error": f"not in cache: {url}"}
+        raise ValueError(
+            f"not in cache: {url}. Call get_transcript({url!r}) once to "
+            "fetch and cache it, then retry."
+        )
     return post
+
+
+def _transcript_state(post: dict) -> tuple[bool, str]:
+    """(available, note). Placeholders are missing content, not text."""
+    raw = (post.get("transcript") or "").strip()
+    if not raw:
+        return False, "no transcript was captured for this post"
+    if raw.startswith("[no speech]"):
+        return False, "the audio has no speech"
+    if raw.startswith("[music"):
+        return False, f"music-only reel ({raw})"
+    return True, ""
+
+
+_SLIDE_HEADER_RE = re.compile(r"\[Slide (\d+)\]\s*\n?")
+
+
+def _slide_records(post: dict) -> tuple[list[dict], str]:
+    """Per-slide {index, alt, ocr} plus a note about legacy storage.
+
+    Rows ingested after t10 carry slides_json written at ingest. Older
+    rows only have the flattened slides text; parse it back out (alt and
+    OCR merged) and say so plainly in the note.
+    """
+    stored = post.get("slides_json")
+    if stored:
+        return list(stored), ""
+    text = post.get("slides") or ""
+    if not text.strip():
+        return [], ""
+    matches = list(_SLIDE_HEADER_RE.finditer(text))
+    records: list[dict] = []
+    if matches:
+        for i, match in enumerate(matches):
+            end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+            body = text[match.end():end].strip()
+            records.append({"index": int(match.group(1)), "alt": "", "ocr": body})
+    else:
+        # X posts store plain per-image OCR blocks separated by blank lines.
+        blocks = [b.strip() for b in text.split("\n\n") if b.strip()]
+        records = [
+            {"index": i, "alt": "", "ocr": block}
+            for i, block in enumerate(blocks, start=1)
+        ]
+    return records, (
+        "this post was cached before per-slide metadata was kept; alt text "
+        "is unavailable and alt/OCR may be merged into one block"
+    )
+
+
+def _vision_chunks(vision_text: str) -> dict[int, str]:
+    """Split the vision pass output into per-image chunks.
+
+    vision.py's prompt asks the CLI to answer per image under an
+    'IMAGE N' heading; chunk N belongs to slide N.
+    """
+    matches = list(re.finditer(r"(?m)^IMAGE\s+(\d+)\s*$", vision_text or ""))
+    chunks: dict[int, str] = {}
+    for i, match in enumerate(matches):
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(vision_text)
+        chunks[int(match.group(1))] = vision_text[match.end():end].strip()
+    return chunks
+
+
+def _widest_available_section(available: schemas.SectionAvailability) -> str:
+    for name in ("transcript", "caption", "vision", "slides"):
+        if getattr(available, name):
+            return name
+    return "caption"
+
+
+@mcp.tool()
+def get_post(url: str) -> schemas.PostBrief:
+    """Capped overview of one cached post. CHEAP - call get_post FIRST.
+
+    One fast database read that returns: summary (~100 words), key
+    points (max 5), verbatim quotes (max 3), tags, which sections exist
+    (`available`), and which fields were cut (`truncated`, each naming
+    the exact tool that returns the rest). Only escalate to
+    get_post_section / get_post_slide / get_post_segments when this
+    payload marks something truncated or missing.
+    """
+    post = _cached_post_or_raise(url)
+
+    transcript_ok, transcript_note = _transcript_state(post)
+    caption = (post.get("caption") or "").strip()
+    slide_records, slides_note = _slide_records(post)
+    vision_text = (post.get("vision") or "").strip()
+    translation = (post.get("translation") or "").strip()
+    segments = post.get("segments")
+
+    available = schemas.SectionAvailability(
+        caption=bool(caption),
+        transcript=transcript_ok,
+        slides=bool(slide_records),
+        vision=bool(vision_text),
+        translation=bool(translation),
+        segments=bool(segments),
+    )
+
+    notes: list[str] = []
+    if not caption:
+        notes.append("caption: none on this post")
+    if not transcript_ok:
+        notes.append(f"transcript: {transcript_note}")
+    if not segments:
+        notes.append(
+            "segments not available: this post was cached before segment "
+            "timings were stored" if segments is None else
+            "segments not available: no timed speech was captured for this "
+            "post"
+        )
+    if slides_note:
+        notes.append(slides_note)
+
+    summary = (post.get("summary") or "").strip()
+    if not summary:
+        notes.append(
+            "summary: none was generated for this post; read the sections "
+            "directly"
+        )
+
+    truncated: list[schemas.TruncatedField] = []
+
+    def _list_field(name: str, items: list[str], cap: int,
+                    via_section: str) -> list[str]:
+        if len(items) > cap:
+            truncated.append(schemas.TruncatedField(
+                field=name,
+                reason=f"capped at {cap} items",
+                full_via=f"get_post_section(url, section='{via_section}')",
+            ))
+            return items[:cap]
+        return items
+
+    widest = _widest_available_section(available)
+    key_points = _list_field(
+        "key_points", list(post.get("key_points") or []),
+        _cfg.KEY_POINTS_MAX, widest,
+    )
+    quotes = _list_field(
+        "quotes", list(post.get("quotes") or []), _cfg.QUOTES_MAX, widest,
+    )
+
+    media_type = post.get("media_type")
+    slide_count = len(slide_records) if slide_records else None
+
+    return schemas.PostBrief(
+        url=post["url"],
+        code=post.get("code") or "",
+        source=post.get("source") or "",
+        creator=post.get("creator") or "",
+        posted_at=post.get("posted_at"),
+        media_type=media_type,
+        slide_count=slide_count,
+        summary=summary,
+        summary_confidence=post.get("confidence") or "low",
+        key_points=key_points,
+        quotes=quotes,
+        tags=list(post.get("tags") or []),
+        available=available,
+        truncated=truncated,
+        notes=notes,
+    )
+
+
+@mcp.tool()
+def get_post_section(url: str, section: schemas.SectionName) -> schemas.Section:
+    """One section of a post IN FULL, VERBATIM and UNCAPPED.
+
+    section: transcript | caption | slides | vision | translation.
+    This is the path for exact wording: ingredient lists, quantities,
+    prices, URLs, code, step-by-step instructions. Summarizing corrupts
+    those, so nothing is ever cut here. COSTLY relative to get_post -
+    payload grows with the post length - so call get_post first and come
+    here only for the sections you actually need.
+    """
+    post = _cached_post_or_raise(url)
+
+    columns = {
+        "caption": post.get("caption"),
+        "transcript": post.get("transcript"),
+        "slides": post.get("slides"),
+        "vision": post.get("vision"),
+        "translation": post.get("translation"),
+    }
+    raw = (columns.get(section) or "").strip()
+
+    available = bool(raw)
+    note = ""
+    if not available:
+        if section == "transcript":
+            _, note = _transcript_state(post)
+            if not note:
+                note = f"no {section} stored for this post"
+        elif section == "translation":
+            note = (
+                "no translation stored; Grok translations are captured "
+                "only for x.com posts at ingest"
+            )
+        else:
+            note = f"no {section} stored for this post"
+
+    return schemas.Section(
+        url=post["url"],
+        section=section,
+        text=(columns.get(section) or ""),
+        available=available,
+        note=note,
+    )
+
+
+@mcp.tool()
+def get_post_slide(url: str, index: int) -> schemas.Slide:
+    """One carousel slide by 1-based index: alt text, OCR, vision text.
+
+    A 12-slide carousel never forces you to pull all 12: check
+    slide_count on get_post, then fetch only the slides you need. Call
+    get_post first.
+    """
+    post = _cached_post_or_raise(url)
+    slide_records, slides_note = _slide_records(post)
+    count = len(slide_records)
+
+    if index < 1 or index > count:
+        if count == 0:
+            where = "this post has no carousel slides"
+        elif index < 1:
+            where = (
+                f"slides are numbered 1 to {count}; indexes start at 1, "
+                f"got {index}"
+            )
+        else:
+            where = f"slide index out of range: this post has {count} slide(s)"
+        return schemas.Slide(
+            url=post["url"], index=index, slide_count=count,
+            available=False,
+            note=where,
+        )
+
+    record = next(r for r in slide_records if int(r.get("index", 0)) == index)
+    chunk = _vision_chunks(post.get("vision") or "").get(index, "")
+
+    notes = [slides_note] if slides_note else []
+    if not chunk and (post.get("vision") or "").strip():
+        notes.append(
+            "no per-slide vision text matched this index; the full vision "
+            "output is available via get_post_section(section='vision')"
+        )
+
+    return schemas.Slide(
+        url=post["url"],
+        index=index,
+        slide_count=count,
+        alt=record.get("alt") or "",
+        ocr=record.get("ocr") or "",
+        vision=chunk,
+        available=True,
+        note=" ".join(notes),
+    )
+
+
+@mcp.tool()
+def get_post_segments(
+    url: str, start_seconds: float = 0, end_seconds: float = 0
+) -> schemas.Segments:
+    """Timestamped speech segments for one video post.
+
+    Returns every whisper segment as {start, end, text} with times in
+    seconds. Pass start_seconds/end_seconds > 0 to keep only segments
+    overlapping that window; the defaults return all of them. Use this
+    to quote what was said AT a moment, e.g. when building clips. Call
+    get_post first; `available.segments` says whether timings exist.
+    """
+    post = _cached_post_or_raise(url)
+    stored = post.get("segments")
+
+    if stored is None:
+        return schemas.Segments(
+            url=post["url"], count=0, segments=[], available=False,
+            note=(
+                "this post was cached before segment timings were stored; "
+                "re-ingest it (force=true) to capture them"
+            ),
+        )
+    if not stored:
+        return schemas.Segments(
+            url=post["url"], count=0, segments=[], available=False,
+            note=(
+                "no timed speech segments were captured for this post "
+                "(the transcript came from subtitle files or there was "
+                "no timed speech)"
+            ),
+        )
+
+    selected = [
+        s for s in stored
+        if (not start_seconds or float(s.get("end", 0)) > start_seconds)
+        and (not end_seconds or float(s.get("start", 0)) < end_seconds)
+    ]
+    return schemas.Segments(
+        url=post["url"],
+        count=len(selected),
+        segments=[schemas.SpeechSegment(**s) for s in selected],
+        available=True,
+    )
 
 
 @mcp.tool()

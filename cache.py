@@ -13,6 +13,10 @@ def cache_path() -> str:
 
 # Columns added after the first release. Older databases are migrated
 # in get_connection with guarded ALTER TABLE statements.
+#
+# t10 structured output columns. NULL means "row written before this
+# column existed", which tools report honestly (e.g. re-ingest to get
+# segment timings); an empty string or [] means "known to be absent".
 _NEW_COLUMNS = (
     ("needs_vision", "INTEGER DEFAULT 0"),
     ("like_count", "INTEGER"),
@@ -24,7 +28,32 @@ _NEW_COLUMNS = (
     ("stats", "TEXT"),
     ("image_urls", "TEXT"),
     ("vision", "TEXT DEFAULT ''"),
+    # Whisper timings as JSON [{start, end, text}]. Stored at ingest;
+    # never thrown away again.
+    ("segments", "TEXT"),
+    # Per-slide structured metadata as JSON [{index, alt, ocr}].
+    ("slides_json", "TEXT"),
+    # Summary produced at ingest by summarize.py. key_points and quotes
+    # are JSON lists; confidence is 'high' (claude CLI) or 'low'
+    # (extractive fallback). summary_hash is the content hash the
+    # summary was generated from, so unchanged posts are never
+    # summarized twice.
+    ("summary", "TEXT DEFAULT ''"),
+    ("key_points", "TEXT"),
+    ("quotes", "TEXT"),
+    ("confidence", "TEXT DEFAULT ''"),
+    ("summary_hash", "TEXT"),
 )
+
+
+def _loads(value):
+    """JSON-decode a stored column, or None when unset/corrupt."""
+    if not value:
+        return None
+    try:
+        return json.loads(value)
+    except ValueError:
+        return None
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
@@ -98,6 +127,14 @@ def _row_to_post(row: sqlite3.Row) -> dict:
         "translation": post.get("translation"),
         "stats": json.loads(post["stats"]) if post.get("stats") else None,
         "image_urls": post["image_urls"],
+        # t10 structured output. None = column predates the row.
+        "segments": _loads(post.get("segments")),
+        "slides_json": _loads(post.get("slides_json")),
+        "summary": post.get("summary") or "",
+        "key_points": _loads(post.get("key_points")),
+        "quotes": _loads(post.get("quotes")),
+        "confidence": post.get("confidence") or "",
+        "vision": post.get("vision") or "",
     }
 
 
@@ -139,6 +176,13 @@ def cache_set(
     translation=None,
     stats=None,
     image_urls=None,
+    segments=None,
+    slides_json=None,
+    summary=None,
+    key_points=None,
+    quotes=None,
+    confidence=None,
+    summary_hash=None,
     ttl_days=30,
 ) -> None:
     fetched_at = int(time.time())
@@ -149,8 +193,14 @@ def cache_set(
                 url, id, source, caption, transcript, slides, content, creator,
                 posted_at, view_count, tags, fetched_at, ttl_days,
                 needs_vision, like_count, play_count, saved_collection_ids,
-                media_type, code, translation, stats, image_urls
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                media_type, code, translation, stats, image_urls,
+                segments, slides_json, summary, key_points, quotes,
+                confidence, summary_hash
+            ) VALUES (
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?, ?
+            )
             ON CONFLICT(url) DO UPDATE SET
                 id = excluded.id,
                 source = excluded.source,
@@ -172,7 +222,14 @@ def cache_set(
                 code = excluded.code,
                 translation = excluded.translation,
                 stats = excluded.stats,
-                image_urls = excluded.image_urls
+                image_urls = excluded.image_urls,
+                segments = COALESCE(excluded.segments, transcripts.segments),
+                slides_json = COALESCE(excluded.slides_json, transcripts.slides_json),
+                summary = COALESCE(excluded.summary, transcripts.summary),
+                key_points = COALESCE(excluded.key_points, transcripts.key_points),
+                quotes = COALESCE(excluded.quotes, transcripts.quotes),
+                confidence = COALESCE(excluded.confidence, transcripts.confidence),
+                summary_hash = COALESCE(excluded.summary_hash, transcripts.summary_hash)
             """,
             (
                 url,
@@ -197,6 +254,51 @@ def cache_set(
                 translation,
                 json.dumps(stats) if stats is not None else None,
                 json.dumps(image_urls or []),
+                # Callers that do not pass structured fields keep the old
+                # value on conflict (COALESCE above) instead of wiping it.
+                json.dumps(segments) if segments is not None else None,
+                json.dumps(slides_json) if slides_json is not None else None,
+                summary,
+                json.dumps(key_points) if key_points is not None else None,
+                json.dumps(quotes) if quotes is not None else None,
+                confidence,
+                summary_hash,
+            ),
+        )
+
+
+def update_summary(
+    url: str,
+    *,
+    summary: str,
+    key_points: list,
+    quotes: list,
+    confidence: str,
+    summary_hash: str,
+) -> None:
+    """Store a generated summary against its content hash.
+
+    Separate from cache_set so refreshing a summary never bumps
+    fetched_at (the TTL) or rewrites ingest-owned columns.
+    """
+    with get_connection() as conn:
+        conn.execute(
+            """
+            UPDATE transcripts SET
+                summary = ?,
+                key_points = ?,
+                quotes = ?,
+                confidence = ?,
+                summary_hash = ?
+            WHERE url = ?
+            """,
+            (
+                summary,
+                json.dumps(key_points),
+                json.dumps(quotes),
+                confidence,
+                summary_hash,
+                url,
             ),
         )
 

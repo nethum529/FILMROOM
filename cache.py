@@ -134,6 +134,7 @@ def _row_to_post(row: sqlite3.Row) -> dict:
         "key_points": _loads(post.get("key_points")),
         "quotes": _loads(post.get("quotes")),
         "confidence": post.get("confidence") or "",
+        "vision": post.get("vision") or "",
     }
 
 

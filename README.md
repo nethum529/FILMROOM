@@ -160,18 +160,20 @@ On startup the server figures out your setup without any config:
 ---
 
 <details>
-<summary>🔧 CUDA 13 compatibility (only needed if you're on CUDA 13 with no CUDA 12 libs)</summary>
+<summary>🔧 GPU (CUDA 12) setup — optional, CPU works without it</summary>
 
-`ctranslate2` is built against CUDA 12 and looks for `libcublas.so.12`. If your system only has CUDA 13, create symlinks once:
+`ctranslate2` needs the CUDA 12 runtime (`libcublas.so.12` + cudnn). The
+easiest way to get the real libraries is the pip wheels:
 
 ```bash
-mkdir -p ~/.local/lib/cuda-compat
-ln -sf /opt/cuda/lib64/libcublas.so.13   ~/.local/lib/cuda-compat/libcublas.so.12
-ln -sf /opt/cuda/lib64/libcublasLt.so.13 ~/.local/lib/cuda-compat/libcublasLt.so.12
-ln -sf /opt/cuda/lib64/libcudart.so.13   ~/.local/lib/cuda-compat/libcudart.so.12
+pip install -e ".[cuda]"
 ```
 
-The server detects this directory on startup and re-execs itself with the correct `LD_LIBRARY_PATH` automatically.
+That installs `nvidia-cublas-cu12` and `nvidia-cudnn-cu12`. On startup the
+server finds those libraries and re-execs itself once with them on
+`LD_LIBRARY_PATH`, so no manual environment setup is needed. Without the
+extra, ctranslate2 falls back to system CUDA libraries if present; on a CPU-only
+machine everything just runs on CPU.
 
 </details>
 

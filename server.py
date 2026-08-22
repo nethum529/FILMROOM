@@ -1,7 +1,7 @@
 import os
 import sys
 
-# The CUDA 13 compat re-exec must happen before ctranslate2 loads.
+# The CUDA 12 runtime re-exec must happen before ctranslate2 loads.
 import cuda_compat
 
 cuda_compat.ensure()

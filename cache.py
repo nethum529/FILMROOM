@@ -20,6 +20,8 @@ _NEW_COLUMNS = (
     ("saved_collection_ids", "TEXT"),
     ("media_type", "INTEGER"),
     ("code", "TEXT"),
+    ("translation", "TEXT"),
+    ("stats", "TEXT"),
     ("image_urls", "TEXT"),
     ("vision", "TEXT DEFAULT ''"),
 )
@@ -93,6 +95,8 @@ def _row_to_post(row: sqlite3.Row) -> dict:
         "saved_collection_ids": post["saved_collection_ids"],
         "media_type": post.get("media_type"),
         "code": post.get("code"),
+        "translation": post.get("translation"),
+        "stats": json.loads(post["stats"]) if post.get("stats") else None,
         "image_urls": post["image_urls"],
     }
 
@@ -132,6 +136,8 @@ def cache_set(
     saved_collection_ids=None,
     media_type=None,
     code="",
+    translation=None,
+    stats=None,
     image_urls=None,
     ttl_days=30,
 ) -> None:
@@ -143,8 +149,8 @@ def cache_set(
                 url, id, source, caption, transcript, slides, content, creator,
                 posted_at, view_count, tags, fetched_at, ttl_days,
                 needs_vision, like_count, play_count, saved_collection_ids,
-                media_type, code, image_urls
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                media_type, code, translation, stats, image_urls
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(url) DO UPDATE SET
                 id = excluded.id,
                 source = excluded.source,
@@ -164,6 +170,8 @@ def cache_set(
                 saved_collection_ids = excluded.saved_collection_ids,
                 media_type = excluded.media_type,
                 code = excluded.code,
+                translation = excluded.translation,
+                stats = excluded.stats,
                 image_urls = excluded.image_urls
             """,
             (
@@ -186,6 +194,8 @@ def cache_set(
                 json.dumps(saved_collection_ids or []),
                 media_type,
                 code,
+                translation,
+                json.dumps(stats) if stats is not None else None,
                 json.dumps(image_urls or []),
             ),
         )

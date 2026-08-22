@@ -345,6 +345,31 @@ def ocr_image(image_url: str) -> str:
     return pytesseract.image_to_string(img, config="--psm 6").strip()
 
 
+def collect_image_urls(media: dict) -> list[str]:
+    """Image URLs for the vision pass, straight from the media dict.
+
+    Carousel: every slide. Video: cover / first frame. Single image:
+    the post itself. All free API JSON, no browser involved.
+    """
+    if media.get("media_type") == 8:
+        children = media.get("carousel_media") or [media]
+    else:
+        children = [media]
+
+    urls: list[str] = []
+    for child in children:
+        url = ig_api.best_image_url(child)
+        if not url and child is media:
+            first_frame = (
+                ((media.get("image_versions2") or {})
+                 .get("additional_candidates") or {}).get("first_frame") or {}
+            ).get("url")
+            url = first_frame or ""
+        if url:
+            urls.append(url)
+    return urls
+
+
 def collect_slides(media: dict) -> list[dict]:
     """Per-slide alt text + OCR for carousels and single images.
 
@@ -518,6 +543,7 @@ def process_media(media: dict, force: bool = False, lang: str = "en") -> dict:
         saved_collection_ids=media.get("saved_collection_ids") or [],
         media_type=media_type,
         code=code,
+        image_urls=collect_image_urls(media),
     )
     return {"status": "new", "url": url, "code": code}
 

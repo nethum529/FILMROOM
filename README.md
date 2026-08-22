@@ -28,12 +28,31 @@ REEL_WATCHER_CACHE to store the database somewhere else.
 
 ## Install
 
+One command. Needs Python 3.10 or newer, git, and Claude Code.
+
 ```bash
-git clone https://github.com/nethum529/Filmroom
-cd Filmroom
-pip install -e ".[semantic,cuda]"
+curl -fsSL https://raw.githubusercontent.com/nethum529/Filmroom/main/scripts/install.sh | sh
+```
+
+It clones the repo to ~/.local/share/filmroom, installs the server into
+its own virtual environment, registers it with Claude Code, and runs a
+health check. Safe to run again over an existing install.
+
+You also need tesseract and ffmpeg:
+
+```bash
 sudo apt install tesseract-ocr ffmpeg
 ```
+
+## Update
+
+```bash
+~/.local/share/filmroom/scripts/update.sh
+```
+
+It fast forwards to origin main and reinstalls only what changed. It
+never touches your cache. It refuses to run if you have local changes.
+Restart Claude Code after updating.
 
 ## Setup
 
@@ -43,7 +62,8 @@ The server reads that profile's session cookies. No API keys.
 The vision pass runs the local claude CLI. Be logged into Claude Code on
 the same machine.
 
-Register the server:
+The installer registers the server for you. To register a checkout by
+hand instead:
 
 ```bash
 claude mcp add filmroom -s user /path/to/Filmroom/.venv/bin/reel-watcher

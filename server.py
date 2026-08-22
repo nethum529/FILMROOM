@@ -544,7 +544,9 @@ def index_saved_folder(folder: str, force: bool = False, limit: int = 0) -> dict
     every item still carries saved_collection_ids, so folder membership
     is preserved for later search_cache(folder=...) queries.
     Any other value targets a single folder: its name, the collection
-    URL, or the numeric collection id.
+    URL, or the numeric collection id. The literal string "all" is
+    reserved and can never mean a folder name: if you have a real saved
+    folder named "all", index it by its numeric id instead.
     Posts are processed sequentially and already-cached ones are
     skipped unless force=true. Pass limit > 0 to cap how many posts are
     processed (e.g. a quick first run on a large library). Returns

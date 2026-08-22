@@ -510,7 +510,7 @@ def get_transcript(url: str, lang: str = "en") -> str:
 
 @mcp.tool()
 def get_transcripts_from_page(url: str, lang: str = "en") -> list:
-    """Get all text content from every post in an Instagram saved folder, profile, or playlist.
+    """Get all text content from every post in an Instagram saved folder or profile.
 
     Pass an Instagram saved collection URL, a profile/reels page, or any yt-dlp-supported
     playlist URL. Returns a list of {url, content} dicts.

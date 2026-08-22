@@ -47,7 +47,9 @@ def test_describe_images_batches(monkeypatch):
     monkeypatch.setattr(vision.shutil, "which", lambda name: "/usr/bin/claude")
     monkeypatch.setattr(vision, "BATCH_SIZE", 2)
 
-    out = vision.describe_images([f"/tmp/p{i}.jpg" for i in range(5)])
+    out = vision.describe_images(
+        [f"/tmp/p{i}.jpg" for i in range(5)], use_cache=False
+    )
 
     assert len(calls) == 3
     assert "Image 2: /tmp/p1.jpg" in calls[0]
@@ -89,7 +91,7 @@ def test_describe_images_retries_once(monkeypatch):
     monkeypatch.setattr(vision, "_run_cli", flaky)
     monkeypatch.setattr(vision.shutil, "which", lambda name: "/usr/bin/claude")
 
-    assert vision.describe_images(["/tmp/a.jpg"]) == "recovered text"
+    assert vision.describe_images(["/tmp/a.jpg"], use_cache=False) == "recovered text"
     assert len(attempts) == 2
 
 
@@ -115,29 +117,65 @@ def test_cached_by_url_hash(tmp_cache, monkeypatch):
         downloads.append(list(urls))
         return [f"{dest_dir}/img_00.jpg"]
 
+    def fake_run_cli(prompt, timeout):
+        calls.append(prompt)
+        return "vision text"
+
+    monkeypatch.setattr(vision.shutil, "which", lambda name: "/usr/bin/claude")
     monkeypatch.setattr(vision, "download_images", fake_download)
-    monkeypatch.setattr(
-        vision, "describe_images",
-        lambda paths, prompt=None: calls.append(paths) or "vision text",
-    )
+    monkeypatch.setattr(vision, "_run_cli", fake_run_cli)
 
     urls = ["https://cdn.example/a.jpg", "https://cdn.example/b.jpg"]
-    first = vision.describe_images_cached(urls)
-    second = vision.describe_images_cached(list(reversed(urls)) and urls)
+    first = vision.describe_images(urls)
+    second = vision.describe_images(list(urls))
 
     assert first == second == "vision text"
     assert len(calls) == 1  # second run hit the hash cache
 
-    third = vision.describe_images_cached(["https://cdn.example/c.jpg"])
+    third = vision.describe_images(["https://cdn.example/c.jpg"])
     assert len(calls) == 2
     assert third == "vision text"
 
 
-def test_urls_hash_order_sensitive():
-    a = vision.urls_hash(["u1", "u2"])
-    b = vision.urls_hash(["u2", "u1"])
+def test_query_params_do_not_change_cache_key():
+    # Instagram CDN URLs rotate signed query params between fetches;
+    # the path is the stable identity.
+    a = "https://scontent.cdn/v/t51.82787-15/12345_n.jpg?oh=AAA&_nc_gid=x"
+    b = "https://scontent.cdn/v/t51.82787-15/12345_n.jpg?oh=BBB&_nc_gid=y"
+    assert vision.sources_hash([a]) == vision.sources_hash([b])
+    assert vision._stable_identity(a) == "scontent.cdn/v/t51.82787-15/12345_n.jpg"
+
+
+def test_rotating_signed_urls_hit_cache(tmp_cache, monkeypatch):
+    """Two fetches of the same media with rotated query params: one CLI call."""
+    downloads, calls = [], []
+
+    def fake_download(urls, dest_dir):
+        downloads.append(list(urls))
+        return [f"{dest_dir}/img_00.jpg"]
+
+    def fake_run_cli(prompt, timeout):
+        calls.append(prompt)
+        return "ON SCREEN TEXT: hello"
+
+    monkeypatch.setattr(vision.shutil, "which", lambda name: "/usr/bin/claude")
+    monkeypatch.setattr(vision, "download_images", fake_download)
+    monkeypatch.setattr(vision, "_run_cli", fake_run_cli)
+
+    fetch1 = ["https://cdn.example/v/m/999_n.jpg?oh=one&oe=111"]
+    fetch2 = ["https://cdn.example/v/m/999_n.jpg?oh=two&oe=222"]
+    # different temp dirs each run, so only the stable identity can match
+    assert vision.describe_images(fetch1) == vision.describe_images(fetch2)
+    assert len(calls) == 1
+    # second run short-circuits on the key: no download, no CLI call
+    assert len(downloads) == 1
+
+
+def test_sources_hash_order_sensitive():
+    a = vision.sources_hash(["u1", "u2"])
+    b = vision.sources_hash(["u2", "u1"])
     assert a != b
-    assert a == vision.urls_hash(["u1", "u2"])
+    assert a == vision.sources_hash(["u1", "u2"])
 
 
 # ---------------------------------------------------------------------------
@@ -179,7 +217,7 @@ def test_flagged_processed_first_and_content_updated(tmp_cache, monkeypatch):
         lambda post: seen_order.append(post["url"]) or ["https://cdn/x.jpg"],
     )
     monkeypatch.setattr(
-        vision, "describe_images_cached", lambda urls, prompt=None: "ON SCREEN TEXT: hello"
+        vision, "describe_images", lambda urls, prompt=None: "ON SCREEN TEXT: hello"
     )
 
     result = vision.vision_pass()
@@ -212,7 +250,7 @@ def test_unflagged_included_when_requested(tmp_cache, monkeypatch):
         lambda post: order.append(post["url"]) or ["https://cdn/x.jpg"],
     )
     monkeypatch.setattr(
-        vision, "describe_images_cached", lambda urls, prompt=None: "text"
+        vision, "describe_images", lambda urls, prompt=None: "text"
     )
 
     result = vision.vision_pass(only_flagged=False)
@@ -228,7 +266,7 @@ def test_limit_respected(tmp_cache, monkeypatch):
         vision, "get_image_urls", lambda post: ["https://cdn/x.jpg"]
     )
     monkeypatch.setattr(
-        vision, "describe_images_cached", lambda urls, prompt=None: "text"
+        vision, "describe_images", lambda urls, prompt=None: "text"
     )
     result = vision.vision_pass(limit=3)
     assert result["processed"] == 3
@@ -260,7 +298,7 @@ def test_download_failure_does_not_crash_pass(tmp_cache, monkeypatch):
 
     monkeypatch.setattr(vision, "get_image_urls", urls_or_blowup)
     monkeypatch.setattr(
-        vision, "describe_images_cached", lambda urls, prompt=None: "text"
+        vision, "describe_images", lambda urls, prompt=None: "text"
     )
     result = vision.vision_pass()
     assert result["failed"] == 1
@@ -275,7 +313,7 @@ def test_vision_text_is_fts_searchable(tmp_cache, monkeypatch):
         vision, "get_image_urls", lambda post: ["https://cdn/x.jpg"]
     )
     monkeypatch.setattr(
-        vision, "describe_images_cached",
+        vision, "describe_images",
         lambda urls, prompt=None: "ON SCREEN TEXT: polymarket odds sheet",
     )
     vision.vision_pass()

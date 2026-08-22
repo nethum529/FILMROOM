@@ -1,4 +1,4 @@
-"""Test setup for reel-watcher."""
+"""Test setup for Filmroom."""
 
 import hashlib
 import math
@@ -10,7 +10,7 @@ import pytest
 # That replay uses the caller's sys.argv, which makes no sense when the
 # importer is the pytest runner, and kills the run. Tests never need the
 # CUDA compat path, so preset the restart guard to skip the re-exec.
-os.environ.setdefault("__REEL_WATCHER_RESTARTED", "1")
+os.environ.setdefault("__FILMROOM_RESTARTED", "1")
 
 # Ingest now generates summaries via the local claude CLI at ingest.
 # Tests must never shell out to it: force the extractive path suite-wide.

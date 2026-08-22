@@ -31,7 +31,7 @@ import x_api
 
 
 def log(message: str) -> None:
-    print(f"[reel-watcher] x_ingest: {message}", file=sys.stderr)
+    print(f"[filmroom] x_ingest: {message}", file=sys.stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -278,7 +278,7 @@ def process_tweet(tweet: dict, force: bool = False) -> dict:
     ocr_texts: list[str] = []
     segments: list = []
 
-    with tempfile.TemporaryDirectory(prefix="reel-watcher-x-") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="filmroom-x-") as tmpdir:
         for index, media in enumerate(media_items(content_tweet)):
             media_type = media.get("type")
             if media_type == "video":

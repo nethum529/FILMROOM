@@ -1,4 +1,4 @@
-# reel-watcher Design Notes
+# Filmroom Design Notes
 
 The MCP server in this repo is for AI agents only. It ships no human-facing UI.
 

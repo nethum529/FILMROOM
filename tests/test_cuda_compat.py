@@ -76,7 +76,7 @@ def test_ensure_reexecs_with_wheel_libs_on_path(monkeypatch, tmp_path):
 
     captured = {}
     monkeypatch.setattr(cuda_compat.importlib.util, "find_spec", fake_find_spec)
-    monkeypatch.delenv("__REEL_WATCHER_RESTARTED", raising=False)
+    monkeypatch.delenv("__FILMROOM_RESTARTED", raising=False)
 
     def fake_execve(executable, argv, env):
         captured["executable"] = executable
@@ -90,7 +90,7 @@ def test_ensure_reexecs_with_wheel_libs_on_path(monkeypatch, tmp_path):
     parts = ld.split(os.pathsep)
     assert str(cublas) in parts
     assert str(cudnn) in parts
-    assert captured["env"]["__REEL_WATCHER_RESTARTED"] == "1"
+    assert captured["env"]["__FILMROOM_RESTARTED"] == "1"
 
 
 def test_ensure_gives_up_after_one_restart(monkeypatch, tmp_path):
@@ -103,7 +103,7 @@ def test_ensure_gives_up_after_one_restart(monkeypatch, tmp_path):
         if name.startswith("nvidia.")
         else None,
     )
-    monkeypatch.setenv("__REEL_WATCHER_RESTARTED", "1")
+    monkeypatch.setenv("__FILMROOM_RESTARTED", "1")
     monkeypatch.delenv("LD_LIBRARY_PATH", raising=False)
     exec_calls = []
     monkeypatch.setattr(cuda_compat.os, "execve", lambda *a: exec_calls.append(a))
@@ -111,7 +111,7 @@ def test_ensure_gives_up_after_one_restart(monkeypatch, tmp_path):
     cuda_compat.ensure()
 
     assert exec_calls == []
-    assert os.environ["__REEL_WATCHER_RESTARTED"] == "1"
+    assert os.environ["__FILMROOM_RESTARTED"] == "1"
 
 
 def test_ensure_noops_when_dirs_already_on_path(monkeypatch, tmp_path):
@@ -155,7 +155,7 @@ def test_ensure_skips_reexec_for_inline_invocations(monkeypatch, tmp_path, argv0
         else None,
     )
     monkeypatch.setattr(cuda_compat.sys, "argv", [argv0])
-    monkeypatch.delenv("__REEL_WATCHER_RESTARTED", raising=False)
+    monkeypatch.delenv("__FILMROOM_RESTARTED", raising=False)
     monkeypatch.delenv("LD_LIBRARY_PATH", raising=False)
     exec_calls = []
     monkeypatch.setattr(cuda_compat.os, "execve", lambda *a: exec_calls.append(a))
@@ -177,7 +177,7 @@ def test_ensure_still_reexecs_for_script_runs(monkeypatch, tmp_path):
         else None,
     )
     monkeypatch.setattr(cuda_compat.sys, "argv", ["server.py"])
-    monkeypatch.delenv("__REEL_WATCHER_RESTARTED", raising=False)
+    monkeypatch.delenv("__FILMROOM_RESTARTED", raising=False)
     monkeypatch.delenv("LD_LIBRARY_PATH", raising=False)
     captured = {}
     monkeypatch.setattr(

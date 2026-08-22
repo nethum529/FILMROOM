@@ -20,6 +20,8 @@ from urllib.parse import urlparse
 
 import requests
 
+import cache
+
 BATCH_SIZE = 4
 DEFAULT_TIMEOUT = 180.0
 DOWNLOAD_TIMEOUT = 15
@@ -48,10 +50,7 @@ _USER_HEADERS = {
 # ---------------------------------------------------------------------------
 
 def _cache_path() -> str:
-    root = os.environ.get(
-        "REEL_WATCHER_CACHE",
-        os.path.expanduser("~/.cache/reel-watcher/transcripts.db"),
-    )
+    root = cache.cache_path()
     return os.path.join(os.path.dirname(root), "vision_results.json")
 
 
@@ -63,12 +62,12 @@ def _load_cache() -> dict:
         return {}
 
 
-def _save_cache(cache: dict) -> None:
+def _save_cache(store: dict) -> None:
     path = _cache_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
-        json.dump(cache, f)
+        json.dump(store, f)
     os.replace(tmp, path)
 
 
@@ -172,9 +171,9 @@ def describe_images(
     key = None
     if use_cache:
         key = sources_hash(list(sources))
-        cache = _load_cache()
-        if key in cache:
-            return cache[key]
+        memo = _load_cache()
+        if key in memo:
+            return memo[key]
 
     urls = [s for s in sources if urlparse(s).scheme in ("http", "https")]
     paths = [s for s in sources if s not in urls]
@@ -184,9 +183,9 @@ def describe_images(
         result = _describe_files(paths, prompt=prompt, timeout=timeout)
 
     if key is not None:
-        cache = _load_cache()
-        cache[key] = result
-        _save_cache(cache)
+        memo = _load_cache()
+        memo[key] = result
+        _save_cache(memo)
     return result
 
 
@@ -279,7 +278,7 @@ def get_image_urls(post: dict) -> list[str]:
         return list(stored)
 
     print(
-        f"[reel-watcher] vision: WARNING no stored image_urls for "
+        f"[filmroom] vision: WARNING no stored image_urls for "
         f"{post['url']}; falling back to headless browser scrape. "
         f"Re-ingest this post to fix it permanently.",
         file=sys.stderr,
@@ -290,8 +289,6 @@ def get_image_urls(post: dict) -> list[str]:
 
 
 def _load_posts() -> list[dict]:
-    import cache
-
     with cache.get_connection() as conn:
         columns = {r[1] for r in conn.execute("PRAGMA table_info(transcripts)")}
         extra = [
@@ -316,7 +313,6 @@ def _load_posts() -> list[dict]:
 
 
 def _update_post(url: str, vision_text: str, content: str) -> None:
-    import cache
     import search
 
     with cache.get_connection() as conn:

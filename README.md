@@ -1,4 +1,4 @@
-# reel-watcher
+# Filmroom
 
 An MCP server that turns your Instagram saved posts and X bookmarks into
 text an agent can search. Agent only. There is no UI.
@@ -13,7 +13,7 @@ Instagram saved folder, or X bookmarks
       +-- images --> tesseract OCR, then a vision
       |              pass over the local claude CLI
       v
-SQLite at ~/.cache/reel-watcher/transcripts.db
+SQLite at ~/.cache/filmroom/transcripts.db
       |
       v
 search: FTS5 keyword plus bge-small-en-v1.5 vectors,
@@ -24,7 +24,7 @@ your agent over MCP
 ```
 
 Whisper uses CUDA libraries from the installed nvidia pip wheels. Set
-REEL_WATCHER_CACHE to store the database somewhere else.
+FILMROOM_CACHE to store the database somewhere else.
 
 ## Install
 
@@ -66,7 +66,7 @@ The installer registers the server for you. To register a checkout by
 hand instead:
 
 ```bash
-claude mcp add filmroom -s user /path/to/Filmroom/.venv/bin/reel-watcher
+claude mcp add filmroom -s user /path/to/Filmroom/.venv/bin/filmroom
 ```
 
 ## Tools
@@ -100,5 +100,3 @@ section tools only when you truly need the full text.
 - X bookmark folders are often not available. The API returns an
   authorization error for them. In that case index_x_bookmarks indexes
   all bookmarks instead and says so.
-- Audio source separation was tested and dropped. Separating vocals from
-  music never improved a single transcript, so there is no second pass.

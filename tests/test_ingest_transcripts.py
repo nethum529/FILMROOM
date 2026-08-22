@@ -7,7 +7,7 @@ import ingest
 
 @pytest.fixture(autouse=True)
 def temp_cache(monkeypatch, tmp_path):
-    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+    monkeypatch.setenv("FILMROOM_CACHE", str(tmp_path / "transcripts.db"))
 
 
 def tr(text="", logprob=0.0, no_speech_prob=0.0, duration=0.0, segments=None):

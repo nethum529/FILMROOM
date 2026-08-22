@@ -34,7 +34,7 @@ import x
 import x_api
 import x_ingest
 
-mcp = FastMCP("reel-watcher")
+mcp = FastMCP("filmroom")
 
 _DEVICE = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
 _COMPUTE_TYPE = "float16" if _DEVICE == "cuda" else "int8"
@@ -316,7 +316,7 @@ def _health_cookie_profile() -> dict:
             "ok": False,
             "error": (
                 "No cookie source found. Log into sites in a supported browser "
-                f"or set REEL_WATCHER_COOKIE_PROFILE."
+                f"or set FILMROOM_COOKIE_PROFILE."
             ),
         }
     info = {"ok": True, "source": spec}
@@ -458,7 +458,7 @@ def get_transcript(url: str, lang: str = "en") -> str:
                 if cached:
                     return cached["content"]
         except Exception as e:
-            print(f"[reel-watcher] API path failed for {url}: {e}", file=sys.stderr)
+            print(f"[filmroom] API path failed for {url}: {e}", file=sys.stderr)
 
     # X status URLs go through the GraphQL pipeline. The canonical cache
     # key is the x.com/<user>/status/<id> form, so look the record up by
@@ -471,7 +471,7 @@ def get_transcript(url: str, lang: str = "en") -> str:
                 if cached:
                     return cached["content"]
         except Exception as e:
-            print(f"[reel-watcher] X path failed for {url}: {e}", file=sys.stderr)
+            print(f"[filmroom] X path failed for {url}: {e}", file=sys.stderr)
 
     parts: list[str] = []
 

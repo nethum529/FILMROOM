@@ -2,8 +2,11 @@
 
 Pipeline per post (see ig_api_report.md):
 - media_type 2 (video): SRT subtitles if present, else Whisper on the
-  audio-only file, with a Demucs vocals pass for low confidence
-  licensed_music audio. yt-dlp stays as the fallback.
+  audio-only file. Every pass is scored by whisper's own signals
+  (chars per second, length-weighted avg_logprob and no_speech_prob);
+  a low-confidence result is stored with a "[low confidence]" prefix
+  so downstream search knows not to lean on it. yt-dlp stays as the
+  fallback.
 - media_type 8 (carousel) / 1 (image): per slide alt text plus tesseract OCR.
 """
 
@@ -16,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from dataclasses import dataclass
 
 import requests
 
@@ -25,7 +29,16 @@ import cuda_compat
 import ig_api
 import tagging
 
+# Length-weighted mean segment avg_logprob below this is low confidence
+# (faster-whisper's own guidance: below -1.0 the decode is not trusted).
 LOW_CONFIDENCE_LOGPROB = -1.0
+# Above this weighted no_speech_prob, whisper itself says most of what it
+# "transcribed" was probably not speech.
+NO_SPEECH_PROB_MAX = 0.75
+# Conversational English runs ~13-17 chars/s including spaces; even sparse
+# narration stays above 4. Junk output ("Okay.", one lyric line) on a
+# 30-90 s reel lands under 1.5.
+MIN_CHARS_PER_SECOND = 2.5
 DOWNLOAD_ATTEMPTS = 2
 YT_DLP_ATTEMPTS = 2
 
@@ -181,55 +194,77 @@ def get_whisper():
     return _whisper_model
 
 
-def transcribe_audio(path: str) -> tuple[str, float]:
+@dataclass
+class TranscriptResult:
+    """What one whisper pass produced, plus its self-reported quality.
+
+    logprob and no_speech_prob are length-weighted means over the
+    non-empty segments (a 10 s segment matters more than a 0.5 s one).
+    duration_seconds comes from TranscriptionInfo; 0.0 when unknown.
+    """
+
+    text: str
+    logprob: float = 0.0
+    no_speech_prob: float = 0.0
+    duration_seconds: float = 0.0
+
+
+def transcribe_audio(path: str) -> TranscriptResult:
     """Whisper with built-in silero VAD.
 
-    Returns (text, mean_avg_logprob). Empty text means VAD found no speech.
+    Empty text means VAD found no speech at all.
     """
     model = get_whisper()
-    segments, _info = model.transcribe(path, vad_filter=True)
+    segments, info = model.transcribe(path, vad_filter=True)
     texts: list[str] = []
     logprobs: list[float] = []
+    no_speech: list[float] = []
+    weights: list[float] = []
     for segment in segments:
         text = segment.text.strip()
-        if text:
-            texts.append(text)
-            logprobs.append(segment.avg_logprob)
+        if not text:
+            continue
+        texts.append(text)
+        weight = max(segment.end - segment.start, 0.01)
+        weights.append(weight)
+        logprobs.append(segment.avg_logprob)
+        no_speech.append(segment.no_speech_prob)
     if not texts:
-        return "", 0.0
-    return " ".join(texts), sum(logprobs) / len(logprobs)
-
-
-# ---------------------------------------------------------------------------
-# Demucs (optional extra)
-# ---------------------------------------------------------------------------
-
-def demucs_available() -> bool:
-    try:
-        import demucs  # noqa: F401
-    except ImportError:
-        return False
-    return True
-
-
-def separate_vocals(audio_path: str, workdir: str) -> str | None:
-    """Run htdemucs two-stem separation, return the vocals stem path."""
-    out_dir = os.path.join(workdir, "demucs")
-    result = subprocess.run(
-        [
-            sys.executable, "-m", "demucs.separate",
-            "-n", "htdemucs", "--two-stems", "vocals",
-            "-o", out_dir, audio_path,
-        ],
-        capture_output=True, text=True,
+        return TranscriptResult("", 0.0, 1.0, float(info.duration or 0.0))
+    total = sum(weights)
+    return TranscriptResult(
+        " ".join(texts),
+        sum(lp * w for lp, w in zip(logprobs, weights)) / total,
+        sum(ns * w for ns, w in zip(no_speech, weights)) / total,
+        float(info.duration or 0.0),
     )
-    if result.returncode != 0:
-        log(f"demucs failed: {result.stderr[-200:]}")
-        return None
-    stem_base = os.path.splitext(os.path.basename(audio_path))[0]
-    for root, _dirs, files in os.walk(out_dir):
-        if os.path.basename(root) == stem_base and "vocals.wav" in files:
-            return os.path.join(root, "vocals.wav")
+
+
+# ---------------------------------------------------------------------------
+# Quality gate
+# ---------------------------------------------------------------------------
+
+def looks_bad(result: TranscriptResult) -> str | None:
+    """Why a whisper pass looks untrustworthy, or None.
+
+    Signals are the ones whisper already reports; no guesswork:
+    - empty text: VAD found no speech (music-only reel)
+    - too few characters per second of audio
+    - low length-weighted avg_logprob
+    - high length-weighted no_speech_prob
+    compression_ratio is deliberately not used: genuinely repetitive
+    speech would over-trigger it. Note the one failure this cannot see:
+    confident transcription of lyrics instead of the quiet speaker.
+    """
+    if not result.text.strip():
+        return "empty"
+    duration = result.duration_seconds or 0.0
+    if duration > 0 and len(result.text) / duration < MIN_CHARS_PER_SECOND:
+        return "too_short"
+    if result.logprob < LOW_CONFIDENCE_LOGPROB:
+        return "low_confidence"
+    if result.no_speech_prob > NO_SPEECH_PROB_MAX:
+        return "no_speech_prob"
     return None
 
 
@@ -345,35 +380,35 @@ def transcribe_video_media(media: dict, tmpdir: str) -> tuple[str, int]:
         return srt, 0
 
     # (b) Whisper on the audio track.
-    clips = media.get("clips_metadata") or {}
-    audio_type = clips.get("audio_type") or ""
     audio_path = get_audio_input(media, tmpdir)
     if audio_path is None:
         raise RuntimeError(f"no downloadable audio/video for {code}")
 
-    transcript, mean_logprob = transcribe_audio(audio_path)
+    plain = transcribe_audio(audio_path)
 
     # (c) VAD found no speech at all: likely a music-only reel.
-    if not transcript.strip():
+    if not plain.text.strip():
         label = music_label(media)
         placeholder = f"[music: {label}]" if label else "[music]"
         return placeholder, 1
 
-    # (d) Speech but low confidence on licensed music: retry on isolated
-    # vocals via Demucs when installed.
-    if mean_logprob < LOW_CONFIDENCE_LOGPROB and audio_type == "licensed_music":
-        if demucs_available():
-            vocals = separate_vocals(audio_path, tmpdir)
-            if vocals:
-                vocal_text, vocal_logprob = transcribe_audio(vocals)
-                if vocal_text.strip() and (
-                    vocal_logprob >= mean_logprob
-                    or len(vocal_text.split()) > len(transcript.split())
-                ):
-                    return vocal_text, 0
-        return "[low confidence] " + transcript, 0
+    # (d) Quality gate on whisper's own signals. A t9-audio experiment
+    # (26 real reels + loudness-sweep mixes) showed demucs separation
+    # never improved a single transcript here, so there is no second
+    # pass; the gate exists to mark distrust and make bad passes
+    # visible in the ingest log instead of hiding them.
+    reason = looks_bad(plain)
+    if reason is None:
+        return plain.text, 0
 
-    return transcript, 0
+    duration = plain.duration_seconds or 0.0
+    cps = len(plain.text) / duration if duration else 0.0
+    log(f"low-quality whisper pass for {code}: {reason} "
+        f"(cps={cps:.2f}, logprob={plain.logprob:+.2f}, "
+        f"no_speech={plain.no_speech_prob:.2f})")
+    if reason == "low_confidence":
+        return "[low confidence] " + plain.text, 0
+    return plain.text, 0
 
 
 # ---------------------------------------------------------------------------
@@ -509,7 +544,8 @@ def ytdlp_fallback(url: str, lang: str, tmpdir: str) -> tuple[str, int]:
     audio_files = glob.glob(os.path.join(tmpdir, "fallback_audio.*"))
     if not audio_files:
         return "", 0
-    return transcribe_audio(audio_files[0])
+    text, _logprob = transcribe_audio(audio_files[0])
+    return text, 0
 
 
 # ---------------------------------------------------------------------------

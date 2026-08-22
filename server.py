@@ -34,6 +34,7 @@ import cookies
 import instagram
 import search
 import tagging
+import vision
 import wiki_export
 import x
 
@@ -285,6 +286,28 @@ def get_transcripts_from_page(url: str, lang: str = "en") -> list:
         results.append({"url": video_url, "content": content})
 
     return results
+
+
+@mcp.tool()
+def run_vision_pass(limit: int = 20, only_flagged: bool = True) -> str:
+    """Describe post images with a Claude vision model via the local claude CLI.
+
+    Walks cached Instagram posts, downloads their carousel slides / covers /
+    video first frames, transcribes on-screen text verbatim and describes the
+    image, then stores it in the searchable content. Posts whose OCR came
+    back empty or garbage (music reels with on-screen text) are processed
+    first. Requires being logged into Claude Code; costs no API credits.
+    """
+    result = vision.vision_pass(limit=limit, only_flagged=only_flagged)
+    lines = [
+        f"vision pass done: {result['processed']} processed, "
+        f"{result['failed']} failed, {result['skipped']} skipped",
+        f"flagged posts pending: {result['flagged_total']} found, "
+        f"{result['flagged_remaining']} left after this run",
+    ]
+    for err in result["errors"]:
+        lines.append(f"- {err}")
+    return "\n".join(lines)
 
 
 @mcp.tool()

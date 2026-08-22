@@ -1,0 +1,285 @@
+"""Tests for the vision pass. All CLI calls are mocked; no network."""
+
+import sqlite3
+
+import pytest
+
+import cache
+import vision
+
+
+@pytest.fixture
+def tmp_cache(tmp_path, monkeypatch):
+    db = tmp_path / "transcripts.db"
+    monkeypatch.setenv("REEL_WATCHER_CACHE", str(db))
+    cache.get_connection().close()  # create schema
+    return db
+
+
+def _insert_post(db, url, *, source="instagram", transcript="", slides="", content="x"):
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            """
+            INSERT INTO transcripts (
+                url, id, source, caption, transcript, slides, content,
+                creator, posted_at, view_count, tags, fetched_at, ttl_days
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                url, "", source, "", transcript, slides, content,
+                "", None, None, "[]", 1, 30,
+            ),
+        )
+
+
+# ---------------------------------------------------------------------------
+# describe_images
+# ---------------------------------------------------------------------------
+
+def test_describe_images_batches(monkeypatch):
+    calls = []
+
+    def fake_run_cli(prompt, timeout):
+        calls.append(prompt)
+        return f"result {len(calls)}"
+
+    monkeypatch.setattr(vision, "_run_cli", fake_run_cli)
+    monkeypatch.setattr(vision.shutil, "which", lambda name: "/usr/bin/claude")
+    monkeypatch.setattr(vision, "BATCH_SIZE", 2)
+
+    out = vision.describe_images([f"/tmp/p{i}.jpg" for i in range(5)])
+
+    assert len(calls) == 3
+    assert "Image 2: /tmp/p1.jpg" in calls[0]
+    assert "Image 2: /tmp/p3.jpg" in calls[1]
+    assert "Image 1: /tmp/p4.jpg" in calls[2]
+    assert out == "result 1\n\nresult 2\n\nresult 3"
+
+
+def test_describe_images_missing_cli(monkeypatch):
+    monkeypatch.setattr(vision.shutil, "which", lambda name: None)
+    with pytest.raises(RuntimeError, match="not found on PATH"):
+        vision.describe_images(["/tmp/a.jpg"])
+
+
+def test_describe_images_not_logged_in(monkeypatch):
+    attempts = []
+
+    def boom(prompt, timeout):
+        attempts.append(1)
+        raise RuntimeError("claude CLI is not logged in. Run `claude` once.")
+
+    monkeypatch.setattr(vision, "_run_cli", boom)
+    monkeypatch.setattr(vision.shutil, "which", lambda name: "/usr/bin/claude")
+
+    with pytest.raises(RuntimeError, match="not logged in"):
+        vision.describe_images(["/tmp/a.jpg"])
+    assert len(attempts) == 1  # no retry on auth errors
+
+
+def test_describe_images_retries_once(monkeypatch):
+    attempts = []
+
+    def flaky(prompt, timeout):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise RuntimeError("claude CLI failed: overloaded")
+        return "recovered text"
+
+    monkeypatch.setattr(vision, "_run_cli", flaky)
+    monkeypatch.setattr(vision.shutil, "which", lambda name: "/usr/bin/claude")
+
+    assert vision.describe_images(["/tmp/a.jpg"]) == "recovered text"
+    assert len(attempts) == 2
+
+
+def test_describe_images_gives_up_after_retry(monkeypatch):
+    def dead(prompt, timeout):
+        raise RuntimeError("claude CLI failed: overloaded")
+
+    monkeypatch.setattr(vision, "_run_cli", dead)
+    monkeypatch.setattr(vision.shutil, "which", lambda name: "/usr/bin/claude")
+
+    with pytest.raises(RuntimeError, match="overloaded"):
+        vision.describe_images(["/tmp/a.jpg"])
+
+
+# ---------------------------------------------------------------------------
+# URL-hash caching
+# ---------------------------------------------------------------------------
+
+def test_cached_by_url_hash(tmp_cache, monkeypatch):
+    downloads, calls = [], []
+
+    def fake_download(urls, dest_dir):
+        downloads.append(list(urls))
+        return [f"{dest_dir}/img_00.jpg"]
+
+    monkeypatch.setattr(vision, "download_images", fake_download)
+    monkeypatch.setattr(
+        vision, "describe_images",
+        lambda paths, prompt=None: calls.append(paths) or "vision text",
+    )
+
+    urls = ["https://cdn.example/a.jpg", "https://cdn.example/b.jpg"]
+    first = vision.describe_images_cached(urls)
+    second = vision.describe_images_cached(list(reversed(urls)) and urls)
+
+    assert first == second == "vision text"
+    assert len(calls) == 1  # second run hit the hash cache
+
+    third = vision.describe_images_cached(["https://cdn.example/c.jpg"])
+    assert len(calls) == 2
+    assert third == "vision text"
+
+
+def test_urls_hash_order_sensitive():
+    a = vision.urls_hash(["u1", "u2"])
+    b = vision.urls_hash(["u2", "u1"])
+    assert a != b
+    assert a == vision.urls_hash(["u1", "u2"])
+
+
+# ---------------------------------------------------------------------------
+# Flagging heuristics
+# ---------------------------------------------------------------------------
+
+def test_looks_like_garbage():
+    assert vision.looks_like_garbage("")
+    assert vision.looks_like_garbage("\x0c\x0c~@#")
+    assert not vision.looks_like_garbage("How to ship fast: 1. plan 2. build")
+
+
+def test_needs_vision_flags():
+    music_reel = {"transcript": "", "slides": ""}
+    garbage_ocr = {"transcript": "some speech", "slides": "\x0c@@\x0c"}
+    healthy_carousel = {"transcript": "", "slides": "Step 1: do the thing"}
+    healthy_reel = {"transcript": "hello world", "slides": ""}
+
+    assert vision.needs_vision(music_reel)
+    assert vision.needs_vision(garbage_ocr)
+    assert not vision.needs_vision(healthy_carousel)
+    assert not vision.needs_vision(healthy_reel)
+
+
+# ---------------------------------------------------------------------------
+# Pipeline ordering and graceful degradation
+# ---------------------------------------------------------------------------
+
+def test_flagged_processed_first_and_content_updated(tmp_cache, monkeypatch):
+    _insert_post(tmp_cache, "https://www.instagram.com/reel/aaa/",
+                 transcript="talks about stuff")            # healthy reel
+    _insert_post(tmp_cache, "https://www.instagram.com/p/bbb/",
+                 slides="\x0c~@#%\x0c")                     # flagged: bad OCR
+    _insert_post(tmp_cache, "https://www.instagram.com/reel/ccc/")  # flagged: nothing read
+
+    seen_order = []
+    monkeypatch.setattr(
+        vision, "get_image_urls",
+        lambda post: seen_order.append(post["url"]) or ["https://cdn/x.jpg"],
+    )
+    monkeypatch.setattr(
+        vision, "describe_images_cached", lambda urls, prompt=None: "ON SCREEN TEXT: hello"
+    )
+
+    result = vision.vision_pass()
+
+    assert result["processed"] == 2
+    assert result["flagged_total"] == 2
+    assert seen_order == [
+        "https://www.instagram.com/p/bbb/",   # flagged, inserted first
+        "https://www.instagram.com/reel/ccc/",
+    ]
+
+    posts = {p["url"]: p for p in cache.cache_get_all()}
+    assert "[Vision]" in posts["https://www.instagram.com/p/bbb/"]["content"]
+    assert "[Vision]" not in posts["https://www.instagram.com/reel/aaa/"]["content"]
+
+    # rerun skips already-processed posts
+    result2 = vision.vision_pass()
+    assert result2["processed"] == 0
+    assert result2["skipped"] == 0
+
+
+def test_unflagged_included_when_requested(tmp_cache, monkeypatch):
+    _insert_post(tmp_cache, "https://www.instagram.com/reel/aaa/",
+                 transcript="talks about stuff")
+    _insert_post(tmp_cache, "https://www.instagram.com/p/bbb/")
+
+    order = []
+    monkeypatch.setattr(
+        vision, "get_image_urls",
+        lambda post: order.append(post["url"]) or ["https://cdn/x.jpg"],
+    )
+    monkeypatch.setattr(
+        vision, "describe_images_cached", lambda urls, prompt=None: "text"
+    )
+
+    result = vision.vision_pass(only_flagged=False)
+    assert result["processed"] == 2
+    assert order[0] == "https://www.instagram.com/p/bbb/"  # flagged first
+
+
+def test_limit_respected(tmp_cache, monkeypatch):
+    for i in range(5):
+        _insert_post(tmp_cache, f"https://www.instagram.com/p/m{i}/")
+
+    monkeypatch.setattr(
+        vision, "get_image_urls", lambda post: ["https://cdn/x.jpg"]
+    )
+    monkeypatch.setattr(
+        vision, "describe_images_cached", lambda urls, prompt=None: "text"
+    )
+    result = vision.vision_pass(limit=3)
+    assert result["processed"] == 3
+    assert result["flagged_remaining"] == 2
+
+
+def test_graceful_degradation_when_cli_missing(tmp_cache, monkeypatch):
+    _insert_post(tmp_cache, "https://www.instagram.com/p/bbb/")
+
+    monkeypatch.setattr(
+        vision, "get_image_urls", lambda post: ["https://cdn/x.jpg"]
+    )
+    monkeypatch.setattr(vision.shutil, "which", lambda name: None)
+
+    result = vision.vision_pass()  # must not raise
+    assert result["processed"] == 0
+    assert result["failed"] == 1
+    assert "not found on PATH" in result["errors"][0]
+
+
+def test_download_failure_does_not_crash_pass(tmp_cache, monkeypatch):
+    _insert_post(tmp_cache, "https://www.instagram.com/p/bbb/")
+    _insert_post(tmp_cache, "https://www.instagram.com/p/ccc/")
+
+    def urls_or_blowup(post):
+        if "bbb" in post["url"]:
+            raise RuntimeError("scrape session expired")
+        return ["https://cdn/x.jpg"]
+
+    monkeypatch.setattr(vision, "get_image_urls", urls_or_blowup)
+    monkeypatch.setattr(
+        vision, "describe_images_cached", lambda urls, prompt=None: "text"
+    )
+    result = vision.vision_pass()
+    assert result["failed"] == 1
+    assert result["processed"] == 1
+
+
+def test_vision_text_is_fts_searchable(tmp_cache, monkeypatch):
+    _insert_post(tmp_cache, "https://www.instagram.com/p/bbb/",
+                 content="[Caption]\nsomething else")
+
+    monkeypatch.setattr(
+        vision, "get_image_urls", lambda post: ["https://cdn/x.jpg"]
+    )
+    monkeypatch.setattr(
+        vision, "describe_images_cached",
+        lambda urls, prompt=None: "ON SCREEN TEXT: polymarket odds sheet",
+    )
+    vision.vision_pass()
+
+    import search
+    hits = search.search_cache("polymarket")
+    assert any(h["url"] == "https://www.instagram.com/p/bbb/" for h in hits)

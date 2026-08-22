@@ -524,9 +524,20 @@ def run_vision_pass(limit: int = 20, only_flagged: bool = True) -> str:
     lines = [
         f"vision pass done: {result['processed']} processed, "
         f"{result['failed']} failed, {result['skipped']} skipped",
-        f"flagged posts pending: {result['flagged_total']} found, "
-        f"{result['flagged_remaining']} left after this run",
+        f"considered {result['considered']} instagram posts: "
+        f"{result['flagged_total']} flagged (empty or garbage OCR, or "
+        f"flagged at ingest), {result['unflagged_available']} not flagged "
+        f"(OCR and transcript look usable), {result['already_done']} "
+        f"already have vision text",
+        f"flagged posts left for future runs: {result['flagged_remaining']}",
     ]
+    if only_flagged and result["flagged_total"] == 0:
+        lines.append(
+            "nothing was flagged: every considered post had usable OCR text "
+            "and a real transcript. Flagging is deliberately conservative; "
+            "call run_vision_pass with only_flagged=false to run the full "
+            "vision pass over unflagged posts too."
+        )
     for err in result["errors"]:
         lines.append(f"- {err}")
     return "\n".join(lines)

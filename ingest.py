@@ -12,6 +12,7 @@ Pipeline per post (see ig_api_report.md):
 
 import datetime
 import itertools
+import json
 import os
 import re
 import subprocess
@@ -53,11 +54,57 @@ def log(message: str) -> None:
 # Folder resolution
 # ---------------------------------------------------------------------------
 
+COLLECTION_CACHE_TTL_SECONDS = 600
+
+
+def _collections_cache_path() -> str:
+    return os.path.join(os.path.dirname(cache.cache_path()), "collections.json")
+
+
+def _load_cached_collections() -> list[dict] | None:
+    """Cached folder list, or None when missing, corrupt, or stale."""
+    try:
+        with open(_collections_cache_path(), encoding="utf-8") as handle:
+            payload = json.load(handle)
+        fetched_at = payload["fetched_at"]
+        collections = payload["collections"]
+    except Exception:
+        return None
+    if time.time() - fetched_at > COLLECTION_CACHE_TTL_SECONDS:
+        return None
+    return collections or None
+
+
+def _save_cached_collections(collections: list[dict]) -> None:
+    try:
+        path = _collections_cache_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(
+                {"fetched_at": time.time(), "collections": collections}, handle
+            )
+        os.replace(tmp, path)
+    except OSError as exc:
+        log(f"could not save collection cache: {exc}")
+
+
+def _match_collection(collections: list[dict], lowered: str) -> dict | None:
+    exact = [c for c in collections if c["name"].lower() == lowered]
+    if exact:
+        return exact[0]
+    partial = [c for c in collections if lowered in c["name"].lower()]
+    return partial[0] if partial else None
+
+
 def resolve_collection(ref: str) -> dict:
     """Accepts folder name, collection URL, or numeric id.
 
     Returns {id, name, count}. Names are matched case-insensitively,
-    exact match first, then substring.
+    exact match first, then substring. The full folder list comes from
+    an on-disk cache (TTL 10 min) next to the cache database; a name
+    that is not found triggers one refresh so new folders still resolve.
+    Numeric ids and URLs never touch the listing endpoint.
     """
     ref = str(ref).strip()
     url_match = re.search(
@@ -68,11 +115,18 @@ def resolve_collection(ref: str) -> dict:
     if ref.isdigit():
         return {"id": ref, "name": "", "count": 0}
 
-    collections = ig_api.list_collections()
     lowered = ref.lower()
-    exact = [c for c in collections if c["name"].lower() == lowered]
-    partial = [c for c in collections if lowered in c["name"].lower()]
-    match = exact[0] if exact else (partial[0] if partial else None)
+
+    cached = _load_cached_collections()
+    if cached is not None:
+        match = _match_collection(cached, lowered)
+        if match is not None:
+            return match
+
+    # No usable cache, or the name is newer than it: fetch fresh.
+    collections = ig_api.list_collections()
+    _save_cached_collections(collections)
+    match = _match_collection(collections, lowered)
     if match is None:
         names = ", ".join(c["name"] for c in collections)
         raise RuntimeError(f"No saved folder matching {ref!r}. Folders: {names}")
@@ -466,6 +520,31 @@ def ocr_image(image_url: str) -> str:
     return pytesseract.image_to_string(img, config="--psm 6").strip()
 
 
+def collect_image_urls(media: dict) -> list[str]:
+    """Image URLs for the vision pass, straight from the media dict.
+
+    Carousel: every slide. Video: cover / first frame. Single image:
+    the post itself. All free API JSON, no browser involved.
+    """
+    if media.get("media_type") == 8:
+        children = media.get("carousel_media") or [media]
+    else:
+        children = [media]
+
+    urls: list[str] = []
+    for child in children:
+        url = ig_api.best_image_url(child)
+        if not url and child is media:
+            first_frame = (
+                ((media.get("image_versions2") or {})
+                 .get("additional_candidates") or {}).get("first_frame") or {}
+            ).get("url")
+            url = first_frame or ""
+        if url:
+            urls.append(url)
+    return urls
+
+
 def collect_slides(media: dict) -> list[dict]:
     """Per-slide alt text + OCR for carousels and single images.
 
@@ -640,6 +719,7 @@ def process_media(media: dict, force: bool = False, lang: str = "en") -> dict:
         saved_collection_ids=media.get("saved_collection_ids") or [],
         media_type=media_type,
         code=code,
+        image_urls=collect_image_urls(media),
     )
     return {"status": "new", "url": url, "code": code}
 

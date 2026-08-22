@@ -14,6 +14,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from urllib.parse import urlparse
 
@@ -237,6 +238,11 @@ def looks_like_garbage(text: str) -> bool:
 
 def needs_vision(post: dict) -> bool:
     """Music reels with on-screen text, or OCR that came back empty/garbage."""
+    # The ingest pipeline flags music reels and low-confidence transcripts
+    # at the moment it sees them; trust that first.
+    if post.get("needs_vision"):
+        return True
+
     slides = post.get("slides") or ""
     transcript = post.get("transcript") or ""
 
@@ -255,10 +261,29 @@ def needs_vision(post: dict) -> bool:
 # ---------------------------------------------------------------------------
 
 def get_image_urls(post: dict) -> list[str]:
-    """Stored carousel slide / cover URLs, or a scrape fallback."""
+    """Image URLs stored at ingest time.
+
+    Falls back to a headless browser scrape only for posts ingested before
+    image URLs were recorded. That fallback is slow and fragile; a clear
+    warning is printed when it happens so it stays visible.
+    """
     stored = post.get("image_urls") or []
+    if isinstance(stored, str):
+        import json
+
+        try:
+            stored = json.loads(stored)
+        except ValueError:
+            stored = []
     if stored:
         return list(stored)
+
+    print(
+        f"[reel-watcher] vision: WARNING no stored image_urls for "
+        f"{post['url']}; falling back to headless browser scrape. "
+        f"Re-ingest this post to fix it permanently.",
+        file=sys.stderr,
+    )
     from instagram import get_carousel_image_urls
 
     return get_carousel_image_urls(post["url"])
@@ -268,15 +293,26 @@ def _load_posts() -> list[dict]:
     import cache
 
     with cache.get_connection() as conn:
-        columns = [r[1] for r in conn.execute("PRAGMA table_info(transcripts)")]
-        vision_col = ", vision" if "vision" in columns else ""
+        columns = {r[1] for r in conn.execute("PRAGMA table_info(transcripts)")}
+        extra = [
+            name for name in ("vision", "image_urls", "needs_vision")
+            if name in columns
+        ]
+        extra_sql = "".join(f", {name}" for name in extra)
         rows = conn.execute(
             f"""
-            SELECT url, source, caption, transcript, slides, content{vision_col}
+            SELECT url, source, caption, transcript, slides, content{extra_sql}
             FROM transcripts ORDER BY fetched_at DESC
             """
         ).fetchall()
-    return [dict(row) for row in rows]
+    posts = []
+    for row in rows:
+        post = dict(row)
+        post.setdefault("vision", "")
+        post.setdefault("image_urls", "")
+        post.setdefault("needs_vision", 0)
+        posts.append(post)
+    return posts
 
 
 def _update_post(url: str, vision_text: str, content: str) -> None:
@@ -284,14 +320,9 @@ def _update_post(url: str, vision_text: str, content: str) -> None:
     import search
 
     with cache.get_connection() as conn:
-        columns = [r[1] for r in conn.execute("PRAGMA table_info(transcripts)")]
-        if "vision" not in columns:
-            conn.execute("ALTER TABLE transcripts ADD COLUMN vision TEXT DEFAULT ''")
-            columns.append("vision")
         search.ensure_fts(conn)
-        sets = ", ".join(f"{c} = ?" for c in ("vision", "content"))
         conn.execute(
-            f"UPDATE transcripts SET {sets} WHERE url = ?",
+            "UPDATE transcripts SET vision = ?, content = ? WHERE url = ?",
             (vision_text, content, url),
         )
 
@@ -306,11 +337,15 @@ def vision_pass(limit: int = 20, only_flagged: bool = True) -> dict:
     def already_done(p: dict) -> bool:
         return bool((p.get("vision") or "").strip())
 
+    considered = 0
+    already_done_count = 0
     flagged, rest = [], []
     for post in posts:
         if "instagram.com" not in (post["url"] or ""):
             continue
+        considered += 1
         if already_done(post):
+            already_done_count += 1
             continue
         (flagged if needs_vision(post) else rest).append(post)
 
@@ -346,6 +381,9 @@ def vision_pass(limit: int = 20, only_flagged: bool = True) -> dict:
         "processed": processed,
         "failed": failed,
         "skipped": skipped,
+        "considered": considered,
+        "already_done": already_done_count,
+        "unflagged_available": len(rest),
         "flagged_total": len(flagged),
         "flagged_remaining": remaining_flagged,
         "errors": errors,

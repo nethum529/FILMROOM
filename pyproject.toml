@@ -29,6 +29,12 @@ cuda = [
     "nvidia-cublas-cu12>=12.0",
     "nvidia-cudnn-cu12>=9.0",
 ]
+# Optional htdemucs vocal/accompaniment split for the transcript
+# escalation path (bad-looking whisper passes only). Without it,
+# ingest falls back quietly to the plain whisper result.
+separation = [
+    "demucs>=4.0.0",
+]
 
 [project.scripts]
 reel-watcher = "server:main"

@@ -304,8 +304,9 @@ def _health_cuda_whisper() -> dict:
 
 
 def _health_cookie_profile() -> dict:
-    spec = cookies._STATE.get("spec")
-    profile_dir = cookies._STATE.get("profile_dir")
+    source = cookies.cookie_source()
+    spec = source["spec"]
+    profile_dir = source["profile_dir"]
     if not spec:
         return {
             "ok": False,
@@ -321,7 +322,7 @@ def _health_cookie_profile() -> dict:
 
 
 def _health_instagram_session() -> dict:
-    profile_dir = cookies._STATE.get("profile_dir")
+    profile_dir = cookies.cookie_source()["profile_dir"]
     if not profile_dir:
         return {
             "found": False,
@@ -330,13 +331,7 @@ def _health_instagram_session() -> dict:
                 "sessionid could be looked up."
             ),
         }
-    try:
-        found = cookies._has_instagram_sessionid(profile_dir)
-    except Exception as exc:
-        return {
-            "found": False,
-            "error": f"Could not read cookies.sqlite in {profile_dir}: {exc}",
-        }
+    found = cookies.has_instagram_session()
     if found:
         return {"found": True}
     return {

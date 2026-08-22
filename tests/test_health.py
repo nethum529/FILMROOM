@@ -55,17 +55,36 @@ def test_health_cuda_whisper_handles_probe_failure(monkeypatch):
 
 
 def test_health_cookie_profile_without_source(monkeypatch):
-    monkeypatch.setattr(cookies, "_STATE", {"spec": None, "profile_dir": None})
+    monkeypatch.setattr(
+        cookies, "cookie_source", lambda: {"spec": None, "profile_dir": None}
+    )
     result = server._health_cookie_profile()
     assert result["ok"] is False
     assert "No cookie source found" in result["error"]
 
 
 def test_health_instagram_session_missing_profile(monkeypatch):
-    monkeypatch.setattr(cookies, "_STATE", {"spec": None, "profile_dir": None})
+    monkeypatch.setattr(
+        cookies, "cookie_source", lambda: {"spec": None, "profile_dir": None}
+    )
     result = server._health_instagram_session()
     assert result["found"] is False
     assert "sessionid could be looked up" in result["error"]
+
+
+def test_health_instagram_session_uses_public_accessor(monkeypatch):
+    monkeypatch.setattr(
+        cookies,
+        "cookie_source",
+        lambda: {"spec": "firefox:/tmp/fake", "profile_dir": "/tmp/fake"},
+    )
+    monkeypatch.setattr(cookies, "has_instagram_session", lambda: True)
+    assert server._health_instagram_session() == {"found": True}
+
+    monkeypatch.setattr(cookies, "has_instagram_session", lambda: False)
+    missing = server._health_instagram_session()
+    assert missing["found"] is False
+    assert "sessionid" in missing["error"]
 
 
 def test_health_x_auth_token_found_and_missing(monkeypatch):

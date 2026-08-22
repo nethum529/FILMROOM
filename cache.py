@@ -20,6 +20,8 @@ _NEW_COLUMNS = (
     ("saved_collection_ids", "TEXT"),
     ("media_type", "INTEGER"),
     ("code", "TEXT"),
+    ("image_urls", "TEXT"),
+    ("vision", "TEXT DEFAULT ''"),
 )
 
 
@@ -71,6 +73,7 @@ def _row_to_post(row: sqlite3.Row) -> dict:
     post["saved_collection_ids"] = json.loads(
         post.get("saved_collection_ids") or "[]"
     )
+    post["image_urls"] = json.loads(post.get("image_urls") or "[]")
     return {
         "id": post["id"],
         "url": post["url"],
@@ -90,6 +93,7 @@ def _row_to_post(row: sqlite3.Row) -> dict:
         "saved_collection_ids": post["saved_collection_ids"],
         "media_type": post.get("media_type"),
         "code": post.get("code"),
+        "image_urls": post["image_urls"],
     }
 
 
@@ -128,6 +132,7 @@ def cache_set(
     saved_collection_ids=None,
     media_type=None,
     code="",
+    image_urls=None,
     ttl_days=30,
 ) -> None:
     fetched_at = int(time.time())
@@ -138,8 +143,8 @@ def cache_set(
                 url, id, source, caption, transcript, slides, content, creator,
                 posted_at, view_count, tags, fetched_at, ttl_days,
                 needs_vision, like_count, play_count, saved_collection_ids,
-                media_type, code
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                media_type, code, image_urls
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(url) DO UPDATE SET
                 id = excluded.id,
                 source = excluded.source,
@@ -158,7 +163,8 @@ def cache_set(
                 play_count = excluded.play_count,
                 saved_collection_ids = excluded.saved_collection_ids,
                 media_type = excluded.media_type,
-                code = excluded.code
+                code = excluded.code,
+                image_urls = excluded.image_urls
             """,
             (
                 url,
@@ -180,6 +186,7 @@ def cache_set(
                 json.dumps(saved_collection_ids or []),
                 media_type,
                 code,
+                json.dumps(image_urls or []),
             ),
         )
 

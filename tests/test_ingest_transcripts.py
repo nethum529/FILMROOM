@@ -10,13 +10,14 @@ def temp_cache(monkeypatch, tmp_path):
     monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
 
 
-def tr(text="", logprob=0.0, no_speech_prob=0.0, duration=0.0):
+def tr(text="", logprob=0.0, no_speech_prob=0.0, duration=0.0, segments=None):
     """Shorthand TranscriptResult builder for fakes."""
     return ingest.TranscriptResult(
         text=text,
         logprob=logprob,
         no_speech_prob=no_speech_prob,
         duration_seconds=duration,
+        segments=segments or [],
     )
 
 
@@ -50,7 +51,7 @@ def test_subtitles_win_over_everything(monkeypatch):
 
     monkeypatch.setattr(ingest, "transcribe_audio", boom)
 
-    transcript, needs_vision = ingest.transcribe_video_media(make_reel(), "/tmp/x")
+    transcript, needs_vision, segments = ingest.transcribe_video_media(make_reel(), "/tmp/x")
 
     assert transcript == "real transcript from srt"
     assert needs_vision == 0
@@ -79,7 +80,7 @@ def test_original_sound_with_speech_goes_to_whisper(monkeypatch, tmp_path_factor
     reel["clips_metadata"]["original_sound_info"] = {
         "progressive_download_url": "https://cdn/audio.mp4"
     }
-    transcript, needs_vision = ingest.transcribe_video_media(reel, workdir)
+    transcript, needs_vision, segments = ingest.transcribe_video_media(reel, workdir)
 
     assert calls["audio"] is True
     assert calls["path"] == "audiofile"
@@ -98,7 +99,7 @@ def test_no_speech_music_reel_gets_placeholder_and_needs_vision(monkeypatch):
         audio_type="licensed_music",
         music_info={"title": "Neon Nights", "artist": "DJ Test"},
     )
-    transcript, needs_vision = ingest.transcribe_video_media(reel, "/tmp/x")
+    transcript, needs_vision, segments = ingest.transcribe_video_media(reel, "/tmp/x")
 
     assert transcript == "[music: Neon Nights - DJ Test]"
     assert needs_vision == 1
@@ -112,7 +113,7 @@ def test_no_speech_without_music_info(monkeypatch):
     )
 
     reel = make_reel(audio_type="original_sounds")  # music_info None
-    transcript, needs_vision = ingest.transcribe_video_media(reel, "/tmp/x")
+    transcript, needs_vision, segments = ingest.transcribe_video_media(reel, "/tmp/x")
 
     assert transcript == "[music]"
     assert needs_vision == 1
@@ -127,7 +128,7 @@ def test_low_confidence_licensed_music_gets_prefix(monkeypatch):
     )
 
     reel = make_reel(audio_type="licensed_music")
-    transcript, needs_vision = ingest.transcribe_video_media(reel, "/tmp/x")
+    transcript, needs_vision, segments = ingest.transcribe_video_media(reel, "/tmp/x")
 
     assert transcript == "[low confidence] mumbled words"
     assert needs_vision == 0
@@ -144,7 +145,7 @@ def test_low_confidence_original_sound_also_gets_prefix(monkeypatch):
     )
 
     reel = make_reel(audio_type="original_sounds")
-    transcript, _ = ingest.transcribe_video_media(reel, "/tmp/x")
+    transcript, _, segments = ingest.transcribe_video_media(reel, "/tmp/x")
 
     assert transcript == "[low confidence] decent words"
 
@@ -157,14 +158,20 @@ def test_healthy_pass_returns_plain_text(monkeypatch):
     monkeypatch.setattr(ingest, "fetch_srt_text", lambda media, tmpdir: None)
     monkeypatch.setattr(ingest, "get_audio_input", lambda media, tmpdir: "a")
     healthy = tr("a full healthy transcript of clear speech",
-                 logprob=-0.4, no_speech_prob=0.05, duration=4.0)
+                 logprob=-0.4, no_speech_prob=0.05, duration=4.0,
+                 segments=[{"start": 0.0, "end": 4.0,
+                            "text": "a full healthy transcript of clear speech"}])
     monkeypatch.setattr(ingest, "transcribe_audio", lambda path: healthy)
 
     reel = make_reel(audio_type="original_sounds")
-    transcript, needs_vision = ingest.transcribe_video_media(reel, "/tmp/x")
+    transcript, needs_vision, segments = ingest.transcribe_video_media(
+        reel, "/tmp/x"
+    )
 
     assert transcript == "a full healthy transcript of clear speech"
     assert needs_vision == 0
+    # t10: whisper timings survive instead of being thrown away.
+    assert segments[0]["start"] == 0.0 and segments[0]["end"] == 4.0
 
 
 def test_too_short_pass_returns_plain_unprefixed(monkeypatch):
@@ -177,7 +184,7 @@ def test_too_short_pass_returns_plain_unprefixed(monkeypatch):
     monkeypatch.setattr(ingest, "transcribe_audio", lambda path: junk)
 
     reel = make_reel(audio_type="original_sounds")
-    transcript, _ = ingest.transcribe_video_media(reel, "/tmp/x")
+    transcript, _, segments = ingest.transcribe_video_media(reel, "/tmp/x")
 
     assert transcript == "Okay."
 
@@ -251,7 +258,7 @@ def test_process_media_empty_transcript_becomes_no_speech(monkeypatch):
     # Safety net (e): a video whose final transcript is near-empty must be
     # stored as [no speech], never left blank.
     monkeypatch.setattr(
-        ingest, "transcribe_video_media", lambda media, tmpdir: ("   ", 0)
+        ingest, "transcribe_video_media", lambda media, tmpdir: ("   ", 0, [])
     )
 
     record = ingest.process_media(make_reel())
@@ -272,7 +279,7 @@ def test_process_media_ytdlp_fallback_when_api_media_missing(monkeypatch):
 
     monkeypatch.setattr(ingest, "get_audio_input", fake_audio)
     monkeypatch.setattr(
-        ingest, "ytdlp_fallback", lambda url, lang, tmpdir: ("fallback words", 0)
+        ingest, "ytdlp_fallback", lambda url, lang, tmpdir: ("fallback words", 0, [])
     )
 
     reel = make_reel()
@@ -291,7 +298,7 @@ def test_process_media_failed_when_everything_fails(monkeypatch):
 
     monkeypatch.setattr(ingest, "get_audio_input", fake_audio)
     monkeypatch.setattr(
-        ingest, "ytdlp_fallback", lambda url, lang, tmpdir: ("", 0)
+        ingest, "ytdlp_fallback", lambda url, lang, tmpdir: ("", 0, [])
     )
 
     record = ingest.process_media(make_reel())

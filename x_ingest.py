@@ -283,7 +283,10 @@ def process_tweet(tweet: dict, force: bool = False) -> dict:
                 try:
                     transcript, needs_vision = transcribe_video(media, tmpdir)
                 except Exception as exc:
+                    # No transcript, but the poster frame may still hold
+                    # text worth describing in the vision pass.
                     log(f"transcription failed for {rest_id}: {exc}")
+                    needs_vision = 1
             elif media_type == "photo":
                 try:
                     ocr_texts.append(ingest.ocr_image(photo_large_url(media)))

@@ -687,8 +687,10 @@ def process_media(media: dict, force: bool = False, lang: str = "en") -> dict:
         media_type=media_type,
         code=code,
         image_urls=collect_image_urls(media),
-        segments=segments or None,
-        slides_json=slide_records or None,
+        # Store what this pass produced, empty included: [] means "known
+        # absent" while NULL means "row predates segment storage".
+        segments=segments,
+        slides_json=slide_records,
     )
 
     # Summary is generated at ingest, never at query time, and must not

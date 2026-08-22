@@ -5,11 +5,40 @@ import struct
 
 import cache
 import embeddings
+import ingest
 
 RRF_K = 60
 CHUNK_SIZE = 1500
 CHUNK_OVERLAP = 150
 SNIPPET_CHARS = 300
+
+# Folder filter pushed into SQL: saved_collection_ids is a JSON array
+# string in a TEXT column, and json_each lets SQLite test membership in
+# C after FTS has already narrowed the row set - no Python loop over
+# every row in the library. Builds without JSON1 fall back to a
+# bounded Python filter over an over-fetched window.
+_FOLDER_WHERE_SQL = """
+        AND EXISTS (
+            SELECT 1 FROM json_each(COALESCE(t.saved_collection_ids, '[]'))
+            WHERE CAST(json_each.value AS TEXT) = ?
+        )"""
+
+
+def _folder_names(ids: list) -> list[str]:
+    """Readable folder names for stored collection ids.
+
+    Unknown ids (folder deleted since ingest) pass through unchanged
+    rather than disappearing.
+    """
+    cleaned = [str(item) for item in ids if item]
+    if not cleaned:
+        return []
+    mapping = ingest.collection_name_map()
+    return [mapping.get(item, item) for item in cleaned]
+
+
+def _in_folder(saved_ids: list, folder_id: str) -> bool:
+    return str(folder_id) in {str(item) for item in saved_ids}
 
 
 def chunk_text(text: str, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) -> list[str]:
@@ -112,29 +141,57 @@ def rebuild_fts_index() -> int:
         return count
 
 
-def keyword_search(query: str, limit: int = 20) -> list[dict]:
-    """FTS5 keyword search. Score is bm25 (lower is better)."""
+def keyword_search(
+    query: str, limit: int = 20, folder_id: str | None = None
+) -> list[dict]:
+    """FTS5 keyword search. Score is bm25 (lower is better).
+
+    folder_id restricts results to posts saved in that Instagram
+    folder; the membership test runs inside SQLite over the rows FTS
+    already matched.
+    """
     if not query.strip():
         return []
 
-    with cache.get_connection() as conn:
-        ensure_fts(conn)
-        rows = conn.execute(
-            """
+    sql = f"""
             SELECT
                 f.url,
                 snippet(transcripts_fts, 1, '<mark>', '</mark>', '...', 24) AS snippet,
                 t.creator,
                 t.tags,
+                t.saved_collection_ids,
                 bm25(transcripts_fts) AS score
             FROM transcripts_fts AS f
             JOIN transcripts AS t ON t.rowid = f.rowid
-            WHERE transcripts_fts MATCH ?
+            WHERE transcripts_fts MATCH ?{{folder}}
             ORDER BY score
             LIMIT ?
-            """,
-            (query, limit),
-        ).fetchall()
+            """
+
+    with cache.get_connection() as conn:
+        ensure_fts(conn)
+        if folder_id:
+            try:
+                rows = conn.execute(
+                    sql.format(folder=_FOLDER_WHERE_SQL),
+                    (query, str(folder_id), limit),
+                ).fetchall()
+            except sqlite3.OperationalError as exc:
+                if "json_each" not in str(exc):
+                    raise
+                # No JSON1 in this SQLite build: over-fetch and filter
+                # here instead. Still bounded by the MATCH window, not
+                # the whole library.
+                candidates = conn.execute(
+                    sql.format(folder=""), (query, limit * 4)
+                ).fetchall()
+                rows = [
+                    row for row in candidates
+                    if _in_folder(json.loads(row["saved_collection_ids"] or "[]"),
+                                  folder_id)
+                ][:limit]
+        else:
+            rows = conn.execute(sql.format(folder=""), (query, limit)).fetchall()
 
     return [
         {
@@ -143,6 +200,9 @@ def keyword_search(query: str, limit: int = 20) -> list[dict]:
             "creator": row["creator"],
             "tags": json.loads(row["tags"] or "[]"),
             "score": float(row["score"]),
+            "folders": _folder_names(
+                json.loads(row["saved_collection_ids"] or "[]")
+            ),
         }
         for row in rows
     ]
@@ -298,11 +358,17 @@ def reindex_search() -> dict:
     }
 
 
-def semantic_search(query: str, limit: int = 20) -> list[dict]:
+def semantic_search(
+    query: str, limit: int = 20, folder_id: str | None = None
+) -> list[dict]:
     """Nearest chunks by cosine distance. Score is cosine distance (lower=better).
 
     Returns [] when the semantic stack is unavailable; use semantic_ready()
     to distinguish that from a genuine empty result.
+    folder_id restricts results to posts saved in that Instagram folder:
+    the vector probe over-fetches, then non-matching posts are skipped
+    while walking the ranking, so only a bounded candidate set is tested
+    (never every row in the library).
     """
     query_vector = embeddings.embed_query(query)
     if query_vector is None:
@@ -311,7 +377,9 @@ def semantic_search(query: str, limit: int = 20) -> list[dict]:
     with cache.get_connection() as conn:
         if not _ensure_vec_tables(conn):
             return []
-        candidates = min(limit * 4, 256)
+        # A folder filter can push wanted posts out of top-k; widen the
+        # candidate window so `limit` matches still survive the walk.
+        candidates = min(limit * 8, 512) if folder_id else min(limit * 4, 256)
         hits = conn.execute(
             """
             SELECT rowid, distance
@@ -341,12 +409,20 @@ def semantic_search(query: str, limit: int = 20) -> list[dict]:
         results = []
         for trid, (distance, chunk) in sorted(
             best_by_post.items(), key=lambda item: item[1][0]
-        )[:limit]:
+        ):
+            if len(results) >= limit:
+                break
             row = conn.execute(
-                "SELECT url, source, creator, tags FROM transcripts WHERE rowid = ?",
+                """
+                SELECT url, source, creator, tags, saved_collection_ids
+                FROM transcripts WHERE rowid = ?
+                """,
                 (trid,),
             ).fetchone()
             if row is None:
+                continue
+            saved_ids = json.loads(row["saved_collection_ids"] or "[]")
+            if folder_id and not _in_folder(saved_ids, folder_id):
                 continue
             results.append(
                 {
@@ -356,26 +432,32 @@ def semantic_search(query: str, limit: int = 20) -> list[dict]:
                     "tags": json.loads(row["tags"] or "[]"),
                     "score": float(distance),
                     "snippet": trim_snippet(chunk),
+                    "folders": _folder_names(saved_ids),
                 }
             )
         return results
 
 
-def hybrid_search(query: str, limit: int = 20) -> list[dict]:
+def hybrid_search(
+    query: str, limit: int = 20, folder_id: str | None = None
+) -> list[dict]:
     """FTS5 + semantic results merged with reciprocal rank fusion.
 
     Score is an RRF score (higher is better). Snippets come from FTS5's
     snippet() for keyword matches, or from the best-matching chunk trimmed
     to ~300 chars for semantic-only matches. When the semantic stack is
-    missing this degrades to keyword_search output.
+    missing this degrades to keyword_search output. folder_id restricts
+    both legs to posts saved in that Instagram folder before fusion.
     """
     if not query.strip():
         return []
 
-    fts_hits = keyword_search(query, limit)
+    fts_hits = keyword_search(query, limit, folder_id=folder_id)
 
     ready, _reason = semantic_ready()
-    sem_hits = semantic_search(query, limit) if ready else []
+    sem_hits = (
+        semantic_search(query, limit, folder_id=folder_id) if ready else []
+    )
 
     fused: dict[str, dict] = {}
     for rank, hit in enumerate(fts_hits, start=1):
@@ -395,9 +477,17 @@ def hybrid_search(query: str, limit: int = 20) -> list[dict]:
         merged = []
         for url, entry in ranked:
             row = conn.execute(
-                "SELECT source, creator, tags FROM transcripts WHERE url = ?",
+                """
+                SELECT source, creator, tags, saved_collection_ids
+                FROM transcripts WHERE url = ?
+                """,
                 (url,),
             ).fetchone()
+            saved_ids = (
+                json.loads(row["saved_collection_ids"])
+                if row and row["saved_collection_ids"]
+                else []
+            )
             merged.append(
                 {
                     "url": url,
@@ -406,6 +496,7 @@ def hybrid_search(query: str, limit: int = 20) -> list[dict]:
                     "tags": json.loads(row["tags"]) if row and row["tags"] else [],
                     "score": round(entry["score"], 6),
                     "snippet": entry.get("snippet", ""),
+                    "folders": _folder_names(saved_ids) if row else [],
                 }
             )
     return merged

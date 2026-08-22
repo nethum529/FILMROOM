@@ -611,7 +611,9 @@ def run_vision_pass(limit: int = 20, only_flagged: bool = True) -> str:
 
 
 @mcp.tool()
-def search_cache(query: str, limit: int = 20, mode: str = "hybrid") -> dict:
+def search_cache(
+    query: str, limit: int = 20, mode: str = "hybrid", folder: str = ""
+) -> dict:
     """Search cached transcript content. Returns snippets and metadata, never full text.
 
     Modes:
@@ -619,10 +621,22 @@ def search_cache(query: str, limit: int = 20, mode: str = "hybrid") -> dict:
     - keyword: SQLite FTS5 full-text search only
     - semantic: embedding similarity only
 
-    Each result has url, source, tags, score, and snippet. Use get_post(url)
-    to fetch the full content of a promising result.
+    folder restricts results to one Instagram saved folder by NAME
+    (case-insensitive, substring match also works; a collection URL or
+    numeric id is accepted too). An unknown folder name raises an error
+    listing the closest real folder names instead of silently returning
+    nothing. Every result carries folders: the NAMES of all saved
+    folders the post belongs to. Use get_post(url) to fetch the full
+    content of a promising result.
     """
     mode = mode if mode in ("hybrid", "keyword", "semantic") else "hybrid"
+
+    folder_id = None
+    matched_name = ""
+    if folder.strip():
+        collection = ingest.resolve_collection(folder)
+        folder_id = collection["id"]
+        matched_name = collection["name"]
 
     ready, reason = search.semantic_ready()
     semantic_info: dict = {"available": ready}
@@ -630,18 +644,25 @@ def search_cache(query: str, limit: int = 20, mode: str = "hybrid") -> dict:
         semantic_info["reason"] = reason
 
     if mode == "keyword":
-        results = search.keyword_search(query, limit)
+        results = search.keyword_search(query, limit, folder_id=folder_id)
     elif mode == "semantic":
-        results = search.semantic_search(query, limit) if ready else []
+        results = (
+            search.semantic_search(query, limit, folder_id=folder_id)
+            if ready
+            else []
+        )
     else:
-        results = search.hybrid_search(query, limit)
+        results = search.hybrid_search(query, limit, folder_id=folder_id)
 
-    return {
+    envelope: dict = {
         "query": query,
         "mode": mode,
         "semantic": semantic_info,
         "results": results,
     }
+    if folder_id is not None:
+        envelope["folder"] = {"requested": folder, "matched": matched_name}
+    return envelope
 
 
 @mcp.tool()

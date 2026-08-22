@@ -1,24 +1,10 @@
 import os
 import sys
 
-# LD_LIBRARY_PATH must be present when the process starts — os.environ changes
-# after startup don't affect the dynamic linker's search path cache.
-# If the CUDA 13-only compat dir exists and we haven't restarted yet, re-exec
-# ourselves with the correct env so ctranslate2 can find libcublas.so.12.
-#
-# To set up the compat dir on a CUDA 13-only system:
-#   mkdir -p ~/.local/lib/cuda-compat
-#   ln -sf /opt/cuda/lib64/libcublas.so.13   ~/.local/lib/cuda-compat/libcublas.so.12
-#   ln -sf /opt/cuda/lib64/libcublasLt.so.13 ~/.local/lib/cuda-compat/libcublasLt.so.12
-#   ln -sf /opt/cuda/lib64/libcudart.so.13   ~/.local/lib/cuda-compat/libcudart.so.12
-_CUDA_COMPAT = os.path.expanduser("~/.local/lib/cuda-compat")
-if os.path.isdir(_CUDA_COMPAT) and "__REEL_WATCHER_RESTARTED" not in os.environ:
-    _env = {
-        **os.environ,
-        "LD_LIBRARY_PATH": _CUDA_COMPAT + ":" + os.environ.get("LD_LIBRARY_PATH", ""),
-        "__REEL_WATCHER_RESTARTED": "1",
-    }
-    os.execve(sys.executable, [sys.executable] + sys.argv, _env)
+# The CUDA 13 compat re-exec must happen before ctranslate2 loads.
+import cuda_compat
+
+cuda_compat.ensure()
 
 import glob
 import io
@@ -312,14 +298,16 @@ def list_saved_folders() -> list:
 
 
 @mcp.tool()
-def index_saved_folder(folder: str, force: bool = False) -> dict:
+def index_saved_folder(folder: str, force: bool = False, limit: int = 0) -> dict:
     """Ingest every post of one Instagram saved folder into the cache.
 
     Accepts the folder name, the collection URL, or the numeric collection id.
     Processes posts sequentially and paginates until the folder is exhausted.
-    Returns {collection_id, total, new, skipped, failed, seconds}.
+    Pass limit > 0 to cap how many posts are processed (e.g. a quick first
+    run on a large folder). Returns {collection_id, total, new, skipped,
+    failed, seconds}.
     """
-    return ingest.ingest_collection(folder, force=force)
+    return ingest.ingest_collection(folder, force=force, limit=limit)
 
 
 @mcp.tool()

@@ -3,12 +3,16 @@
     {
       "collection_id": "17900000000000001",
       "collection_name": "Test Folder",
-      "media_count": 47
+      "collection_type": "MEDIA",
+      "collection_media_count": 47,
+      "collection_clips_count": 47
     },
     {
       "collection_id": "222",
       "collection_name": "recipes",
-      "media_count": 12
+      "collection_type": "MEDIA",
+      "collection_media_count": 12,
+      "collection_clips_count": 12
     }
   ],
   "more_available": true,

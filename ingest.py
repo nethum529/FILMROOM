@@ -8,6 +8,7 @@ Pipeline per post (see ig_api_report.md):
 """
 
 import datetime
+import itertools
 import os
 import re
 import subprocess
@@ -19,6 +20,7 @@ import requests
 
 import cache
 import cookies
+import cuda_compat
 import ig_api
 import tagging
 
@@ -111,6 +113,7 @@ def get_whisper():
     """Lazy singleton so importing ingest stays cheap."""
     global _whisper_model
     if _whisper_model is None:
+        cuda_compat.ensure()
         import ctranslate2
         from faster_whisper import WhisperModel
 
@@ -531,8 +534,17 @@ def process_single_url(url: str, lang: str = "en", force: bool = False) -> dict:
 # Folder ingestion
 # ---------------------------------------------------------------------------
 
-def ingest_collection(ref: str, force: bool = False, lang: str = "en") -> dict:
-    """Ingest every post of one saved folder. Sequential, paginated fully."""
+def ingest_collection(
+    ref: str,
+    force: bool = False,
+    lang: str = "en",
+    limit: int | None = None,
+) -> dict:
+    """Ingest every post of one saved folder. Sequential, paginated fully.
+
+    limit caps the number of posts processed for a quick first run;
+    None ingests the whole folder.
+    """
     collection = resolve_collection(ref)
     collection_id = collection["id"]
     log(f"ingesting collection {collection_id} ({collection['name'] or 'unnamed'})")
@@ -545,6 +557,8 @@ def ingest_collection(ref: str, force: bool = False, lang: str = "en") -> dict:
     started = time.time()
 
     posts = ig_api.collection_posts(collection_id)
+    if limit:  # falsy for None, 0, and negatives: all mean no cap
+        posts = itertools.islice(posts, limit)
     for media in posts:
         summary["total"] += 1
         code = media.get("code")

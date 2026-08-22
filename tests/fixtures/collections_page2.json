@@ -3,7 +3,9 @@
     {
       "collection_id": "333",
       "collection_name": "design",
-      "media_count": 5
+      "collection_type": "MEDIA",
+      "collection_media_count": 5,
+      "collection_clips_count": 5
     }
   ],
   "more_available": false,

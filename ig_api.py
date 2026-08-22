@@ -112,9 +112,12 @@ def list_collections(session: requests.Session | None = None) -> list[dict]:
         for item in items:
             collection_id = item.get("collection_id") or item.get("id")
             name = item.get("collection_name") or item.get("name") or ""
-            count = item.get("media_count")
-            if count is None:
-                count = item.get("count", 0)
+            count = (
+                item.get("collection_media_count")
+                or item.get("media_count")
+                or item.get("count")
+                or 0
+            )
             collections.append(
                 {"id": str(collection_id), "name": name, "count": int(count or 0)}
             )

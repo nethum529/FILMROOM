@@ -22,6 +22,8 @@ _NEW_COLUMNS = (
     ("code", "TEXT"),
     ("translation", "TEXT"),
     ("stats", "TEXT"),
+    ("image_urls", "TEXT"),
+    ("vision", "TEXT DEFAULT ''"),
 )
 
 
@@ -73,6 +75,7 @@ def _row_to_post(row: sqlite3.Row) -> dict:
     post["saved_collection_ids"] = json.loads(
         post.get("saved_collection_ids") or "[]"
     )
+    post["image_urls"] = json.loads(post.get("image_urls") or "[]")
     return {
         "id": post["id"],
         "url": post["url"],
@@ -94,6 +97,7 @@ def _row_to_post(row: sqlite3.Row) -> dict:
         "code": post.get("code"),
         "translation": post.get("translation"),
         "stats": json.loads(post["stats"]) if post.get("stats") else None,
+        "image_urls": post["image_urls"],
     }
 
 
@@ -134,6 +138,7 @@ def cache_set(
     code="",
     translation=None,
     stats=None,
+    image_urls=None,
     ttl_days=30,
 ) -> None:
     fetched_at = int(time.time())
@@ -144,8 +149,8 @@ def cache_set(
                 url, id, source, caption, transcript, slides, content, creator,
                 posted_at, view_count, tags, fetched_at, ttl_days,
                 needs_vision, like_count, play_count, saved_collection_ids,
-                media_type, code, translation, stats
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                media_type, code, translation, stats, image_urls
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(url) DO UPDATE SET
                 id = excluded.id,
                 source = excluded.source,
@@ -166,7 +171,8 @@ def cache_set(
                 media_type = excluded.media_type,
                 code = excluded.code,
                 translation = excluded.translation,
-                stats = excluded.stats
+                stats = excluded.stats,
+                image_urls = excluded.image_urls
             """,
             (
                 url,
@@ -190,6 +196,7 @@ def cache_set(
                 code,
                 translation,
                 json.dumps(stats) if stats is not None else None,
+                json.dumps(image_urls or []),
             ),
         )
 

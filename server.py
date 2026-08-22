@@ -14,7 +14,11 @@ import tempfile
 
 import ctranslate2
 import requests as _requests
-from mcp.server.fastmcp import FastMCP
+
+try:  # mcp 2.x moved FastMCP; the API we use is unchanged.
+    from mcp.server.mcpserver import MCPServer as FastMCP
+except ImportError:  # mcp 1.x
+    from mcp.server.fastmcp import FastMCP
 
 import cache
 import cookies
@@ -24,7 +28,6 @@ import instagram
 import search
 import tagging
 import vision
-import wiki_export
 import x
 
 mcp = FastMCP("reel-watcher")
@@ -43,6 +46,57 @@ def _ytdlp(*args: str, url: str | None = None) -> list[str]:
     if url and cookies.needs_cookies(url):
         cmd += cookies.ytdlp_cookie_args()
     return cmd + list(args)
+
+
+# Common yt-dlp failures mapped to short plain messages for agents.
+# Ordered: rate limiting first, then login, then geo, then gone.
+_YTDLP_ERROR_PATTERNS: list[tuple[str, tuple[str, ...]]] = [
+    (
+        "Rate limited by the site. Wait a bit and try again.",
+        ("http error 429", "too many requests", "rate limit"),
+    ),
+    (
+        "Login required. The site wants a logged-in session; "
+        "check that the browser profile has valid cookies.",
+        (
+            "login required",
+            "please log in",
+            "sign in to confirm",
+            "requires authentication",
+            "--cookies-from-browser",
+        ),
+    ),
+    (
+        "Geo blocked. This content is not available from this region.",
+        (
+            "not available in your country",
+            "blocked it in your country",
+            "geo-restricted",
+            "not available from your location",
+        ),
+    ),
+    (
+        "Video unavailable. It was removed, made private, or never existed.",
+        (
+            "video unavailable",
+            "has been removed",
+            "is unavailable",
+            "private video",
+            "does not exist",
+            "no longer available",
+            "content is not available",
+        ),
+    ),
+]
+
+
+def _friendly_ytdlp_error(stderr: str) -> str | None:
+    """Match common yt-dlp stderr text to a short plain message, or None."""
+    lowered = (stderr or "").lower()
+    for message, needles in _YTDLP_ERROR_PATTERNS:
+        if any(needle in lowered for needle in needles):
+            return message
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -185,8 +239,153 @@ def _list_videos_from_page(url: str) -> list[str]:
         capture_output=True, text=True,
     )
     if result.returncode != 0:
+        friendly = _friendly_ytdlp_error(result.stderr)
+        if friendly:
+            raise RuntimeError(f"Failed to list videos: {friendly}")
         raise RuntimeError(f"Failed to list videos: {result.stderr[:400]}")
     return [u.strip() for u in result.stdout.strip().splitlines() if u.strip()]
+
+
+# ---------------------------------------------------------------------------
+# Health check
+# ---------------------------------------------------------------------------
+
+def _run_version(cmd: list[str]) -> tuple[bool, str]:
+    """Run a version probe command. Returns (ok, version line or error)."""
+    label = os.path.basename(cmd[0])
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    except FileNotFoundError:
+        return False, f"{label} not found in PATH"
+    except subprocess.TimeoutExpired:
+        return False, f"{label} did not answer within 30 seconds"
+    except OSError as exc:
+        return False, f"{label} could not be started: {exc}"
+    if result.returncode != 0:
+        lines = result.stderr.strip().splitlines() or ["unknown failure"]
+        return False, lines[0]
+    out = result.stdout.strip() or result.stderr.strip()
+    if not out:
+        return True, "ok"
+    return True, out.splitlines()[0]
+
+
+def _health_ffmpeg() -> dict:
+    ok, info = _run_version(["ffmpeg", "-version"])
+    return {"ok": ok, **({"version": info} if ok else {"error": info})}
+
+
+def _health_tesseract() -> dict:
+    ok, info = _run_version(["tesseract", "--version"])
+    return {"ok": ok, **({"version": info} if ok else {"error": info})}
+
+
+def _health_ytdlp() -> dict:
+    ok, info = _run_version([sys.executable, "-m", "yt_dlp", "--version"])
+    return {"ok": ok, **({"version": info} if ok else {"error": info})}
+
+
+def _health_cuda_whisper() -> dict:
+    try:
+        gpu_count = ctranslate2.get_cuda_device_count()
+    except Exception as exc:
+        return {"ok": False, "error": f"CUDA probe failed: {exc}"}
+    info: dict = {
+        "ok": True,
+        "cuda_available": gpu_count > 0,
+        "cuda_gpu_count": gpu_count,
+        "whisper_device": _DEVICE,
+        "whisper_model": _WHISPER_MODEL,
+        "whisper_compute_type": _COMPUTE_TYPE,
+    }
+    if gpu_count == 0:
+        info["note"] = "No CUDA device found. Whisper runs on CPU, which is slower."
+    return info
+
+
+def _health_cookie_profile() -> dict:
+    source = cookies.cookie_source()
+    spec = source["spec"]
+    profile_dir = source["profile_dir"]
+    if not spec:
+        return {
+            "ok": False,
+            "error": (
+                "No cookie source found. Log into sites in a supported browser "
+                f"or set REEL_WATCHER_COOKIE_PROFILE."
+            ),
+        }
+    info = {"ok": True, "source": spec}
+    if profile_dir:
+        info["profile"] = profile_dir
+    return info
+
+
+def _health_instagram_session() -> dict:
+    profile_dir = cookies.cookie_source()["profile_dir"]
+    if not profile_dir:
+        return {
+            "found": False,
+            "error": (
+                "No Firefox-family profile resolved, so no instagram.com "
+                "sessionid could be looked up."
+            ),
+        }
+    found = cookies.has_instagram_session()
+    if found:
+        return {"found": True}
+    return {
+        "found": False,
+        "error": (
+            f"No instagram.com sessionid in {profile_dir}. "
+            "Log into Instagram with that browser profile."
+        ),
+    }
+
+
+def _health_x_auth_token() -> dict:
+    try:
+        rows = cookies.get_cookies_for_domain("x.com")
+    except Exception as exc:
+        return {"found": False, "error": str(exc)}
+    if any(row["name"] == "auth_token" for row in rows):
+        return {"found": True}
+    return {
+        "found": False,
+        "error": (
+            "No x.com auth_token in the resolved browser profile. "
+            "Log into x.com with that browser profile."
+        ),
+    }
+
+
+def _health_cache_db() -> dict:
+    path = cache.cache_path()
+    try:
+        conn = cache.get_connection()
+        try:
+            rows = conn.execute("SELECT COUNT(*) FROM transcripts").fetchone()[0]
+        finally:
+            conn.close()
+    except Exception as exc:
+        return {
+            "path": path,
+            "ok": False,
+            "error": f"Cache database is not usable: {exc}",
+        }
+    return {"path": path, "rows": rows, "ok": True}
+
+
+_HEALTH_CHECKS: list[tuple[str, object]] = [
+    ("ffmpeg", _health_ffmpeg),
+    ("tesseract", _health_tesseract),
+    ("ytdlp", _health_ytdlp),
+    ("cuda_whisper", _health_cuda_whisper),
+    ("cookie_profile", _health_cookie_profile),
+    ("instagram_session", _health_instagram_session),
+    ("x_auth_token", _health_x_auth_token),
+    ("cache_db", _health_cache_db),
+]
 
 
 # ---------------------------------------------------------------------------
@@ -325,9 +524,20 @@ def run_vision_pass(limit: int = 20, only_flagged: bool = True) -> str:
     lines = [
         f"vision pass done: {result['processed']} processed, "
         f"{result['failed']} failed, {result['skipped']} skipped",
-        f"flagged posts pending: {result['flagged_total']} found, "
-        f"{result['flagged_remaining']} left after this run",
+        f"considered {result['considered']} instagram posts: "
+        f"{result['flagged_total']} flagged (empty or garbage OCR, or "
+        f"flagged at ingest), {result['unflagged_available']} not flagged "
+        f"(OCR and transcript look usable), {result['already_done']} "
+        f"already have vision text",
+        f"flagged posts left for future runs: {result['flagged_remaining']}",
     ]
+    if only_flagged and result["flagged_total"] == 0:
+        lines.append(
+            "nothing was flagged: every considered post had usable OCR text "
+            "and a real transcript. Flagging is deliberately conservative; "
+            "call run_vision_pass with only_flagged=false to run the full "
+            "vision pass over unflagged posts too."
+        )
     for err in result["errors"]:
         lines.append(f"- {err}")
     return "\n".join(lines)
@@ -392,12 +602,21 @@ def reindex_search() -> dict:
 
 
 @mcp.tool()
-def build_wiki(
-    output_dir: str = "~/.cache/reel-watcher/wiki",
-    open_browser: bool = True,
-) -> str:
-    """Build the cached transcript wiki and optionally open it in a browser."""
-    return wiki_export.build_wiki(output_dir, open_browser)
+def health_check() -> dict:
+    """Report whether each external dependency is present and working.
+
+    Checks ffmpeg, tesseract, yt-dlp, CUDA and the Whisper device setting,
+    the resolved browser cookie source, instagram.com and x.com session
+    cookies, and the cache database (path and row count). Never raises:
+    every problem shows up as an 'error' field on the failing check.
+    """
+    report: dict = {}
+    for name, check in _HEALTH_CHECKS:
+        try:
+            report[name] = check()
+        except Exception as exc:
+            report[name] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    return report
 
 
 def main() -> None:

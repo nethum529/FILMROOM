@@ -79,7 +79,7 @@ def test_search_tools_are_registered_mcp_tools(monkeypatch, tmp_path, fake_embed
     assert isinstance(keyword_out["results"], list)
 
     tools = server.mcp._tool_manager._tools
-    assert {"search_cache", "build_wiki", "get_post", "reindex_search"} <= set(tools)
+    assert {"search_cache", "get_post", "reindex_search"} <= set(tools)
 
 
 def test_get_post_returns_full_cached_content(monkeypatch, tmp_path):

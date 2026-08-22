@@ -238,6 +238,26 @@ def get_cookies_for_domain(domain: str) -> list[dict]:
     ]
 
 
+def cookie_source() -> dict:
+    """The resolved cookie source, without private state details.
+
+    Returns {"spec": <yt-dlp --cookies-from-browser value or None>,
+    "profile_dir": <Firefox-family profile dir or None>}.
+    """
+    return {"spec": _STATE["spec"], "profile_dir": _STATE["profile_dir"]}
+
+
+def has_instagram_session() -> bool:
+    """True when the resolved profile holds an instagram.com sessionid."""
+    profile_dir = _STATE.get("profile_dir")
+    if not profile_dir:
+        return False
+    try:
+        return _has_instagram_sessionid(profile_dir)
+    except Exception:
+        return False
+
+
 def require_instagram_session() -> None:
     """Raise RuntimeError unless the picked profile has an instagram session."""
     profile_dir = _STATE.get("profile_dir")

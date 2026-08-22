@@ -1,0 +1,38 @@
+{
+ "data": {
+  "viewer": {
+   "user_results": {
+    "result": {
+     "__typename": "User"
+    }
+   }
+  }
+ },
+ "errors": [
+  {
+   "code": 37,
+   "extensions": {
+    "code": 37,
+    "kind": "Permissions",
+    "name": "AuthorizationError",
+    "source": "Client"
+   },
+   "kind": "Permissions",
+   "locations": [
+    {
+     "column": 11,
+     "line": 7
+    }
+   ],
+   "message": "Authorization: User is not authorized to use bookmark collections.",
+   "name": "AuthorizationError",
+   "path": [
+    "viewer",
+    "user_results",
+    "result",
+    "bookmark_collections_slice"
+   ],
+   "source": "Client"
+  }
+ ]
+}

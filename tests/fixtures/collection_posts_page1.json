@@ -1,0 +1,27 @@
+{
+  "items": [
+    {
+      "media": {
+        "pk": 3963817986500087847,
+        "id": "3963817986500087847_42073857273",
+        "code": "AAA111AAA",
+        "media_type": 2,
+        "product_type": "clips",
+        "like_count": 1909,
+        "play_count": 68931,
+        "saved_collection_ids": ["18598519192007697"]
+      }
+    },
+    {
+      "media": {
+        "pk": 1002,
+        "code": "BBB222BBB",
+        "media_type": 8,
+        "product_type": "carousel_container"
+      }
+    }
+  ],
+  "more_available": true,
+  "next_max_id": "NEXTPAGETOKEN",
+  "status": "ok"
+}

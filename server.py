@@ -22,7 +22,6 @@ if os.path.isdir(_CUDA_COMPAT) and "__REEL_WATCHER_RESTARTED" not in os.environ:
 
 import glob
 import io
-import shutil
 import subprocess
 import tempfile
 
@@ -31,9 +30,12 @@ import requests as _requests
 from mcp.server.fastmcp import FastMCP
 
 import cache
+import cookies
+import instagram
 import search
 import tagging
 import wiki_export
+import x
 
 mcp = FastMCP("reel-watcher")
 
@@ -43,58 +45,14 @@ _WHISPER_MODEL = "small" if _DEVICE == "cuda" else "base"
 
 
 # ---------------------------------------------------------------------------
-# Browser / cookie helpers
+# yt-dlp command
 # ---------------------------------------------------------------------------
 
-def _detect_browser() -> str | None:
-    candidates = {
-        "chrome": ["google-chrome", "google-chrome-stable", "chrome"],
-        "chromium": ["chromium", "chromium-browser"],
-        "firefox": ["firefox", "firefox-esr"],
-        "edge": ["microsoft-edge", "msedge"],
-    }
-    for browser, bins in candidates.items():
-        if any(shutil.which(b) for b in bins):
-            return browser
-    return None
-
-
-_BROWSER = _detect_browser()
-
-
-def _ytdlp(*args: str) -> list[str]:
+def _ytdlp(*args: str, url: str | None = None) -> list[str]:
     cmd = [sys.executable, "-m", "yt_dlp"]
-    if _BROWSER:
-        cmd += ["--cookies-from-browser", _BROWSER]
+    if url and cookies.needs_cookies(url):
+        cmd += cookies.ytdlp_cookie_args()
     return cmd + list(args)
-
-
-def _find_firefox_cookies() -> str:
-    """Return path to the Firefox cookies.sqlite, searching common locations."""
-    patterns = [
-        "~/.config/mozilla/firefox/*/cookies.sqlite",   # Linux
-        "~/.mozilla/firefox/*/cookies.sqlite",           # Linux (alt)
-        "~/Library/Application Support/Firefox/Profiles/*/cookies.sqlite",  # macOS
-    ]
-    for pattern in patterns:
-        matches = glob.glob(os.path.expanduser(pattern))
-        if matches:
-            return matches[0]
-    raise RuntimeError(
-        "Could not find Firefox cookie file. "
-        "Make sure Firefox is installed and you have logged into Instagram in it."
-    )
-
-
-def _instagram_cookies() -> list[dict]:
-    """Load Instagram cookies from the user's Firefox profile."""
-    import browser_cookie3
-    cookie_file = _find_firefox_cookies()
-    raw = list(browser_cookie3.firefox(cookie_file=cookie_file, domain_name="instagram.com"))
-    return [
-        {"name": c.name, "value": c.value, "domain": ".instagram.com", "path": "/"}
-        for c in raw
-    ]
 
 
 # ---------------------------------------------------------------------------
@@ -144,7 +102,7 @@ def _clean_srt(content: str) -> str:
 
 def _get_caption(url: str) -> str:
     result = subprocess.run(
-        _ytdlp("--print", "description", url),
+        _ytdlp("--print", "description", url, url=url),
         capture_output=True, text=True,
     )
     return result.stdout.strip() if result.returncode == 0 else ""
@@ -164,6 +122,7 @@ def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
             "--write-auto-sub", "--sub-lang", lang,
             "--skip-download", "--convert-subs", "srt",
             "--output", out_template, url,
+            url=url,
         ),
         capture_output=True, text=True,
     )
@@ -174,7 +133,10 @@ def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
 
     audio_template = os.path.join(tmp, "audio.%(ext)s")
     result = subprocess.run(
-        _ytdlp("-x", "--audio-format", "mp3", "--output", audio_template, url),
+        _ytdlp(
+            "-x", "--audio-format", "mp3", "--output", audio_template, url,
+            url=url,
+        ),
         capture_output=True, text=True,
     )
 
@@ -194,14 +156,6 @@ def _get_video_transcript(url: str, lang: str, tmp: str) -> tuple[str, bool]:
 # ---------------------------------------------------------------------------
 # Carousel image OCR
 # ---------------------------------------------------------------------------
-
-def _get_carousel_image_urls(url: str) -> list[str]:
-    from scrapling.fetchers import DynamicFetcher
-    cookies = _instagram_cookies()
-    page = DynamicFetcher.fetch(url, headless=True, network_idle=True, cookies=cookies, timeout=20000)
-    imgs = page.css('img[src*="t51.82787-15"]::attr(src)').getall()
-    return list(dict.fromkeys(imgs))
-
 
 def _preprocess_for_ocr(img):
     from PIL import ImageFilter, ImageOps
@@ -233,27 +187,11 @@ def _ocr_images(image_urls: list[str]) -> str:
 # Instagram saved collection listing
 # ---------------------------------------------------------------------------
 
-def _list_instagram_collection(url: str) -> list[str]:
-    from scrapling.fetchers import DynamicFetcher
-    cookies = _instagram_cookies()
-    page = DynamicFetcher.fetch(url, headless=True, network_idle=True, cookies=cookies, timeout=20000)
-    links = page.css('a[href*="/p/"]::attr(href)').getall()
-    links += page.css('a[href*="/reel/"]::attr(href)').getall()
-    seen: set[str] = set()
-    result: list[str] = []
-    for link in links:
-        full = "https://www.instagram.com" + link if link.startswith("/") else link
-        if full not in seen:
-            seen.add(full)
-            result.append(full)
-    return result
-
-
 def _list_videos_from_page(url: str) -> list[str]:
     if "instagram.com" in url and "/saved/" in url:
-        return _list_instagram_collection(url)
+        return instagram.list_collection(url)
     result = subprocess.run(
-        _ytdlp("--flat-playlist", "--print", "webpage_url", url),
+        _ytdlp("--flat-playlist", "--print", "webpage_url", url, url=url),
         capture_output=True, text=True,
     )
     if result.returncode != 0:
@@ -270,6 +208,8 @@ def _source_from_url(url: str) -> str:
         return "instagram"
     if "tiktok.com" in url:
         return "tiktok"
+    if x.is_x_url(url):
+        return "x"
     if "youtube.com" in url or "youtu.be" in url:
         return "youtube"
     return ""
@@ -303,7 +243,7 @@ def get_transcript(url: str, lang: str = "en") -> str:
     if transcript and transcript.strip() != "[no speech detected]":
         parts.append(f"[Transcript]\n{transcript}")
     elif is_carousel:
-        image_urls = _get_carousel_image_urls(url)
+        image_urls = instagram.get_carousel_image_urls(url)
         if image_urls:
             ocr_text = _ocr_images(image_urls)
             if ocr_text:

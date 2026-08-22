@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "reel-watcher"
 version = "0.2.0"
-description = "MCP server — get transcripts from YouTube, TikTok, and Instagram Reels"
+description = "MCP server: get text from Instagram posts and X bookmarks"
 requires-python = ">=3.10"
 dependencies = [
     "mcp[cli]>=1.0.0,<3",

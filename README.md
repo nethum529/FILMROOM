@@ -179,9 +179,31 @@ machine everything just runs on CPU.
 
 ---
 
+<details>
+<summary>🎵 Vocal separation (demucs) setup — optional escalation path</summary>
+
+When a whisper pass looks bad by its own signals (no segments, very few
+characters per second of audio, low avg_logprob, high no_speech_prob) —
+typically speech buried under background music — ingest retries once on
+an isolated vocals stem:
+
+```bash
+pip install -e ".[separation]"
+```
+
+Without the extra, bad-looking passes keep the plain whisper result and
+ingest never crashes. With it, htdemucs runs on the GPU when torch sees
+CUDA, else CPU; separation only ever runs on passes that already failed
+the quality gate, never on the normal path.
+
+</details>
+
+---
+
 ## Known limitations
 
-- **Music / silent videos** — Whisper returns garbage or nothing. Nothing to be done.
+- **Music / silent videos** — music-only reels are stored as `[music: title - artist]` placeholders flagged for the vision pass; no transcript is invented.
+- **Lyrics over talk** — if a loud track's own vocals drown out the speaker, whisper may transcribe those instead; confidence stays high so no gate catches it, and vocal separation cannot remove sung lyrics either.
 - **Carousel OCR** — tesseract handles clean text slides fine, struggles with dark backgrounds and decorative fonts. Good enough for info-content, not for design posts.
 - **Private TikTok** — needs `--cookies-from-browser` support; public TikTok works without auth.
 - **Instagram rate limits** — hammering a large collection fast can get your session flagged. The sequential processing helps here.

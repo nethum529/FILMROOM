@@ -10,6 +10,16 @@ def temp_cache(monkeypatch, tmp_path):
     monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
 
 
+def tr(text="", logprob=0.0, no_speech_prob=0.0, duration=0.0):
+    """Shorthand TranscriptResult builder for fakes."""
+    return ingest.TranscriptResult(
+        text=text,
+        logprob=logprob,
+        no_speech_prob=no_speech_prob,
+        duration_seconds=duration,
+    )
+
+
 def make_reel(**clips_extra):
     media = {
         "pk": 3963817986500087847,
@@ -60,7 +70,8 @@ def test_original_sound_with_speech_goes_to_whisper(monkeypatch, tmp_path_factor
 
     def fake_whisper(path):
         calls["path"] = path
-        return "spoken words here", -0.4
+        return tr("spoken words here", logprob=-0.4,
+                  no_speech_prob=0.02, duration=12.0)
 
     monkeypatch.setattr(ingest, "transcribe_audio", fake_whisper)
 
@@ -79,7 +90,9 @@ def test_original_sound_with_speech_goes_to_whisper(monkeypatch, tmp_path_factor
 def test_no_speech_music_reel_gets_placeholder_and_needs_vision(monkeypatch):
     monkeypatch.setattr(ingest, "fetch_srt_text", lambda media, tmpdir: None)
     monkeypatch.setattr(ingest, "get_audio_input", lambda media, tmpdir: "a")
-    monkeypatch.setattr(ingest, "transcribe_audio", lambda path: ("", 0.0))
+    monkeypatch.setattr(
+        ingest, "transcribe_audio", lambda path: tr("", duration=10.0)
+    )
 
     reel = make_reel(
         audio_type="licensed_music",
@@ -94,7 +107,9 @@ def test_no_speech_music_reel_gets_placeholder_and_needs_vision(monkeypatch):
 def test_no_speech_without_music_info(monkeypatch):
     monkeypatch.setattr(ingest, "fetch_srt_text", lambda media, tmpdir: None)
     monkeypatch.setattr(ingest, "get_audio_input", lambda media, tmpdir: "a")
-    monkeypatch.setattr(ingest, "transcribe_audio", lambda path: ("", 0.0))
+    monkeypatch.setattr(
+        ingest, "transcribe_audio", lambda path: tr("", duration=10.0)
+    )
 
     reel = make_reel(audio_type="original_sounds")  # music_info None
     transcript, needs_vision = ingest.transcribe_video_media(reel, "/tmp/x")
@@ -103,13 +118,13 @@ def test_no_speech_without_music_info(monkeypatch):
     assert needs_vision == 1
 
 
-def test_low_confidence_licensed_music_without_demucs_gets_prefix(monkeypatch):
+def test_low_confidence_licensed_music_gets_prefix(monkeypatch):
     monkeypatch.setattr(ingest, "fetch_srt_text", lambda media, tmpdir: None)
     monkeypatch.setattr(ingest, "get_audio_input", lambda media, tmpdir: "a")
     monkeypatch.setattr(
-        ingest, "transcribe_audio", lambda path: ("mumbled words", -1.5)
+        ingest, "transcribe_audio",
+        lambda path: tr("mumbled words", logprob=-1.5, duration=4.0),
     )
-    monkeypatch.setattr(ingest, "demucs_available", lambda: False)
 
     reel = make_reel(audio_type="licensed_music")
     transcript, needs_vision = ingest.transcribe_video_media(reel, "/tmp/x")
@@ -118,49 +133,81 @@ def test_low_confidence_licensed_music_without_demucs_gets_prefix(monkeypatch):
     assert needs_vision == 0
 
 
-def test_low_confidence_licensed_music_with_demucs_uses_vocals(monkeypatch):
-    monkeypatch.setattr(ingest, "fetch_srt_text", lambda media, tmpdir: None)
-    monkeypatch.setattr(ingest, "get_audio_input", lambda media, tmpdir: "a")
-    results = {"a": ("garbled", -1.5), "vocals.wav": ("clear vocals text", -0.3)}
-    monkeypatch.setattr(ingest, "transcribe_audio", lambda path: results[path])
-    monkeypatch.setattr(ingest, "demucs_available", lambda: True)
-    monkeypatch.setattr(
-        ingest, "separate_vocals", lambda audio, tmpdir: "vocals.wav"
-    )
-
-    reel = make_reel(audio_type="licensed_music")
-    transcript, _ = ingest.transcribe_video_media(reel, "/tmp/x")
-
-    assert transcript == "clear vocals text"
-
-
-def test_low_confidence_demucs_failure_falls_back_to_prefix(monkeypatch):
+def test_low_confidence_original_sound_also_gets_prefix(monkeypatch):
+    # The gate is signal-based, not tag-based: a low-confidence pass on
+    # an original_sounds reel is marked exactly like licensed_music.
     monkeypatch.setattr(ingest, "fetch_srt_text", lambda media, tmpdir: None)
     monkeypatch.setattr(ingest, "get_audio_input", lambda media, tmpdir: "a")
     monkeypatch.setattr(
-        ingest, "transcribe_audio", lambda path: ("garbled", -1.5)
+        ingest, "transcribe_audio",
+        lambda path: tr("decent words", logprob=-1.2, duration=4.0),
     )
-    monkeypatch.setattr(ingest, "demucs_available", lambda: True)
-    monkeypatch.setattr(ingest, "separate_vocals", lambda audio, tmpdir: None)
-
-    reel = make_reel(audio_type="licensed_music")
-    transcript, _ = ingest.transcribe_video_media(reel, "/tmp/x")
-
-    assert transcript == "[low confidence] garbled"
-
-
-def test_low_confidence_original_sound_is_kept_as_is(monkeypatch):
-    monkeypatch.setattr(ingest, "fetch_srt_text", lambda media, tmpdir: None)
-    monkeypatch.setattr(ingest, "get_audio_input", lambda media, tmpdir: "a")
-    monkeypatch.setattr(
-        ingest, "transcribe_audio", lambda path: ("decent words", -1.2)
-    )
-    monkeypatch.setattr(ingest, "demucs_available", lambda: True)
 
     reel = make_reel(audio_type="original_sounds")
     transcript, _ = ingest.transcribe_video_media(reel, "/tmp/x")
 
-    assert transcript == "decent words"
+    assert transcript == "[low confidence] decent words"
+
+
+# ---------------------------------------------------------------------------
+# Quality gate behaviour in the decision tree
+# ---------------------------------------------------------------------------
+
+def test_healthy_pass_returns_plain_text(monkeypatch):
+    monkeypatch.setattr(ingest, "fetch_srt_text", lambda media, tmpdir: None)
+    monkeypatch.setattr(ingest, "get_audio_input", lambda media, tmpdir: "a")
+    healthy = tr("a full healthy transcript of clear speech",
+                 logprob=-0.4, no_speech_prob=0.05, duration=4.0)
+    monkeypatch.setattr(ingest, "transcribe_audio", lambda path: healthy)
+
+    reel = make_reel(audio_type="original_sounds")
+    transcript, needs_vision = ingest.transcribe_video_media(reel, "/tmp/x")
+
+    assert transcript == "a full healthy transcript of clear speech"
+    assert needs_vision == 0
+
+
+def test_too_short_pass_returns_plain_unprefixed(monkeypatch):
+    # Junk fragment on a long reel trips the shortness rule; without a
+    # better alternative the text is kept as-is (no distrust prefix,
+    # that is reserved for low confidence).
+    monkeypatch.setattr(ingest, "fetch_srt_text", lambda media, tmpdir: None)
+    monkeypatch.setattr(ingest, "get_audio_input", lambda media, tmpdir: "a")
+    junk = tr("Okay.", logprob=-0.6, no_speech_prob=0.3, duration=58.0)
+    monkeypatch.setattr(ingest, "transcribe_audio", lambda path: junk)
+
+    reel = make_reel(audio_type="original_sounds")
+    transcript, _ = ingest.transcribe_video_media(reel, "/tmp/x")
+
+    assert transcript == "Okay."
+
+
+# ---------------------------------------------------------------------------
+# Gate unit tests
+# ---------------------------------------------------------------------------
+
+def test_looks_bad_reason_matrix():
+    assert ingest.looks_bad(tr("")) == "empty"
+    assert ingest.looks_bad(tr("   ")) == "empty"
+    # 10 chars over 20 s -> 0.5 chars/s.
+    assert ingest.looks_bad(tr("okay okay", logprob=-0.3, duration=20.0)) \
+        == "too_short"
+    # 40 chars over 10 s is fine length-wise, but confidence is not.
+    assert ingest.looks_bad(tr("x" * 40, logprob=-1.4, duration=10.0)) \
+        == "low_confidence"
+    # Healthy length and confidence, but whisper doubts it heard speech.
+    assert ingest.looks_bad(tr("y" * 80, logprob=-0.5,
+                               no_speech_prob=0.9, duration=20.0)) \
+        == "no_speech_prob"
+    # Healthy pass: 16 chars/s, good confidence, low no_speech.
+    assert ingest.looks_bad(tr("z" * 160, logprob=-0.5,
+                               no_speech_prob=0.05, duration=10.0)) is None
+    # Unknown duration skips only the shortness rule.
+    assert ingest.looks_bad(tr("short but no duration data",
+                               logprob=-0.5)) is None
+    # Exactly at thresholds counts as acceptable (strict comparisons).
+    assert ingest.looks_bad(tr("z" * 25, logprob=-1.0,
+                               no_speech_prob=0.75, duration=10.0)) is None
 
 
 # ---------------------------------------------------------------------------

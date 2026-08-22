@@ -179,9 +179,12 @@ machine everything just runs on CPU.
 
 ---
 
+---
+
 ## Known limitations
 
-- **Music / silent videos** — Whisper returns garbage or nothing. Nothing to be done.
+- **Music / silent videos** — music-only reels are stored as `[music: title - artist]` placeholders flagged for the vision pass; no transcript is invented.
+- **Lyrics over talk** — if a loud track's own vocals drown out the speaker, whisper may transcribe those instead. Confidence stays high, so no quality gate catches it; vocal separation does not help either (sung voices survive demucs's vocals stem), which is why there is no second pass.
 - **Carousel OCR** — tesseract handles clean text slides fine, struggles with dark backgrounds and decorative fonts. Good enough for info-content, not for design posts.
 - **Private TikTok** — needs `--cookies-from-browser` support; public TikTok works without auth.
 - **Instagram rate limits** — hammering a large collection fast can get your session flagged. The sequential processing helps here.

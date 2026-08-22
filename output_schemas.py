@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 import output_config as cfg
 
-SectionName = Literal["transcript", "caption", "slides", "vision"]
+SectionName = Literal["transcript", "caption", "slides", "vision", "translation"]
 
 # Sections get_post can report on. `segments` is tracked separately
 # because its availability has three states (present / none / pre-dates
@@ -26,6 +26,10 @@ class SectionAvailability(BaseModel):
     transcript: bool = False
     slides: bool = False
     vision: bool = False
+    translation: bool = Field(
+        default=False,
+        description="Grok translation, x.com posts only.",
+    )
     segments: bool = Field(
         default=False,
         description=(

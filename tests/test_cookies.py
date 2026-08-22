@@ -168,6 +168,18 @@ def test_require_instagram_session_passes_with_sessionid(monkeypatch, tmp_path):
     cookies.require_instagram_session()
 
 
+def test_needs_cookies_matches_only_cookie_hosts():
+    assert cookies.needs_cookies("https://www.instagram.com/reel/abc/")
+    assert cookies.needs_cookies("https://instagram.com/reel/abc/")
+    assert cookies.needs_cookies("https://x.com/user/status/1")
+    assert cookies.needs_cookies("https://mobile.twitter.com/user/status/2")
+    assert cookies.needs_cookies("https://www.tiktok.com/@user/video/123")
+    assert not cookies.needs_cookies("https://www.youtube.com/watch?v=1")
+    assert not cookies.needs_cookies("https://youtu.be/abc")
+    assert not cookies.needs_cookies("https://netflix.com/watch/1")
+    assert not cookies.needs_cookies("not a url")
+
+
 def test_is_x_url_matches_hosts():
     assert x_module.is_x_url("https://x.com/user/status/1")
     assert x_module.is_x_url("https://www.twitter.com/user/status/2")

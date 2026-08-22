@@ -24,17 +24,15 @@ _FOLDER_WHERE_SQL = """
         )"""
 
 
-def _folder_names(ids: list) -> list[str]:
+def _folder_names(ids: list, name_map: dict[str, str]) -> list[str]:
     """Readable folder names for stored collection ids.
 
     Unknown ids (folder deleted since ingest) pass through unchanged
-    rather than disappearing.
+    rather than disappearing. Callers resolve name_map ONCE per search
+    via ingest.collection_name_map() and pass it in; this function must
+    stay free of I/O so decorating N rows costs zero extra reads.
     """
-    cleaned = [str(item) for item in ids if item]
-    if not cleaned:
-        return []
-    mapping = ingest.collection_name_map()
-    return [mapping.get(item, item) for item in cleaned]
+    return [name_map.get(str(item), str(item)) for item in ids if item]
 
 
 def _in_folder(saved_ids: list, folder_id: str) -> bool:
@@ -193,18 +191,28 @@ def keyword_search(
         else:
             rows = conn.execute(sql.format(folder=""), (query, limit)).fetchall()
 
+    # One id->name resolution per search call, not per row: the map
+    # lives in collections.json on disk, and skipping it entirely when
+    # no result has folder ids keeps non-Instagram libraries I/O free.
+    decorated: list[tuple[list, dict]] = []
+    any_ids = False
+    for row in rows:
+        saved_ids = json.loads(row["saved_collection_ids"] or "[]")
+        any_ids = any_ids or bool(saved_ids)
+        decorated.append((
+            saved_ids,
+            {
+                "url": row["url"],
+                "snippet": row["snippet"],
+                "creator": row["creator"],
+                "tags": json.loads(row["tags"] or "[]"),
+                "score": float(row["score"]),
+            },
+        ))
+    name_map = ingest.collection_name_map() if any_ids else {}
     return [
-        {
-            "url": row["url"],
-            "snippet": row["snippet"],
-            "creator": row["creator"],
-            "tags": json.loads(row["tags"] or "[]"),
-            "score": float(row["score"]),
-            "folders": _folder_names(
-                json.loads(row["saved_collection_ids"] or "[]")
-            ),
-        }
-        for row in rows
+        {**result, "folders": _folder_names(saved_ids, name_map)}
+        for saved_ids, result in decorated
     ]
 
 
@@ -406,11 +414,12 @@ def semantic_search(
             if trid not in best_by_post or hit["distance"] < best_by_post[trid][0]:
                 best_by_post[trid] = (hit["distance"], meta["chunk_text"])
 
-        results = []
+        decorated = []
+        any_ids = False
         for trid, (distance, chunk) in sorted(
             best_by_post.items(), key=lambda item: item[1][0]
         ):
-            if len(results) >= limit:
+            if len(decorated) >= limit:
                 break
             row = conn.execute(
                 """
@@ -424,7 +433,9 @@ def semantic_search(
             saved_ids = json.loads(row["saved_collection_ids"] or "[]")
             if folder_id and not _in_folder(saved_ids, folder_id):
                 continue
-            results.append(
+            any_ids = any_ids or bool(saved_ids)
+            decorated.append((
+                saved_ids,
                 {
                     "url": row["url"],
                     "source": row["source"],
@@ -432,10 +443,13 @@ def semantic_search(
                     "tags": json.loads(row["tags"] or "[]"),
                     "score": float(distance),
                     "snippet": trim_snippet(chunk),
-                    "folders": _folder_names(saved_ids),
-                }
-            )
-        return results
+                },
+            ))
+        name_map = ingest.collection_name_map() if any_ids else {}
+        return [
+            {**result, "folders": _folder_names(saved_ids, name_map)}
+            for saved_ids, result in decorated
+        ]
 
 
 def hybrid_search(
@@ -488,15 +502,20 @@ def hybrid_search(
                 if row and row["saved_collection_ids"]
                 else []
             )
-            merged.append(
-                {
-                    "url": url,
-                    "source": row["source"] if row else "",
-                    "creator": row["creator"] if row else "",
-                    "tags": json.loads(row["tags"]) if row and row["tags"] else [],
-                    "score": round(entry["score"], 6),
-                    "snippet": entry.get("snippet", ""),
-                    "folders": _folder_names(saved_ids) if row else [],
-                }
-            )
-    return merged
+            merged.append((saved_ids, row, {
+                "url": url,
+                "source": row["source"] if row else "",
+                "creator": row["creator"] if row else "",
+                "tags": json.loads(row["tags"]) if row and row["tags"] else [],
+                "score": round(entry["score"], 6),
+                "snippet": entry.get("snippet", ""),
+            }))
+        name_map = (
+            ingest.collection_name_map()
+            if any(ids for ids, _row, _result in merged)
+            else {}
+        )
+        return [
+            {**result, "folders": _folder_names(saved_ids, name_map) if row else []}
+            for saved_ids, row, result in merged
+        ]

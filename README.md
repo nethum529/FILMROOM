@@ -54,7 +54,7 @@ claude mcp add filmroom -s user /path/to/Filmroom/.venv/bin/reel-watcher
 | Tool | Purpose |
 |---|---|
 | get_transcript | Text of one post URL: caption, transcript, slide text. |
-| get_transcripts_from_page | Text for a saved folder, profile, or playlist. |
+| get_transcripts_from_page | Text for every post on a saved folder or profile page. |
 | list_saved_folders | Instagram saved folders with names, ids, and counts. |
 | index_saved_folder | Index one folder, or "all" for the whole library. |
 | list_x_bookmark_folders | X bookmark folders, if the account has them. |

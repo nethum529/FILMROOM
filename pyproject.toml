@@ -3,9 +3,9 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "reel-watcher"
+name = "filmroom"
 version = "0.2.0"
-description = "MCP server: get text from Instagram posts and X bookmarks"
+description = "MCP server: archive, search and summarize Instagram posts and X bookmarks"
 requires-python = ">=3.10"
 dependencies = [
     "mcp[cli]>=1.0.0,<3",
@@ -31,7 +31,7 @@ cuda = [
 ]
 
 [project.scripts]
-reel-watcher = "server:main"
+filmroom = "server:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["."]

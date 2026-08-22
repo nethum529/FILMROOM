@@ -15,7 +15,7 @@ FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
 
 @pytest.fixture(autouse=True)
 def temp_cache(monkeypatch, tmp_path):
-    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+    monkeypatch.setenv("FILMROOM_CACHE", str(tmp_path / "transcripts.db"))
 
 
 def load_fixture(name):
@@ -125,7 +125,7 @@ def _create_old_schema(db_path):
 def test_migration_adds_new_columns_to_old_database(tmp_path, monkeypatch):
     db_path = str(tmp_path / "transcripts.db")
     _create_old_schema(db_path)
-    monkeypatch.setenv("REEL_WATCHER_CACHE", db_path)
+    monkeypatch.setenv("FILMROOM_CACHE", db_path)
 
     cache.get_connection()
 
@@ -142,7 +142,7 @@ def test_migration_adds_new_columns_to_old_database(tmp_path, monkeypatch):
 def test_migrated_database_round_trips_new_fields(tmp_path, monkeypatch):
     db_path = str(tmp_path / "transcripts.db")
     _create_old_schema(db_path)
-    monkeypatch.setenv("REEL_WATCHER_CACHE", db_path)
+    monkeypatch.setenv("FILMROOM_CACHE", db_path)
 
     cache.cache_set(
         "https://www.instagram.com/reel/ABC/",

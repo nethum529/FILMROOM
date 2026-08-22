@@ -49,10 +49,7 @@ from the transcript or caption"]
 
 
 def _cache_path() -> str:
-    root = os.environ.get(
-        "REEL_WATCHER_CACHE",
-        os.path.expanduser("~/.cache/reel-watcher/transcripts.db"),
-    )
+    root = cache.cache_path()
     return os.path.join(os.path.dirname(root), "summaries.json")
 
 

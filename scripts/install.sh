@@ -66,7 +66,7 @@ fi
 
 # 4. install the project. Not editable on purpose: updates go through update.sh.
 LOG="$VENV/install.log"
-say "installing reel-watcher with extra '$EXTRAS'. This can take a few minutes."
+say "installing Filmroom with extra '$EXTRAS'. This can take a few minutes."
 if ! "$VENV/bin/python" -m pip install --upgrade pip >"$LOG" 2>&1; then
     tail -n 30 "$LOG" >&2
     die "pip upgrade failed. Full log: $LOG"
@@ -86,8 +86,8 @@ git -C "$INSTALL_DIR" rev-parse HEAD >"$VENV/installed-commit.txt"
 sha256_file "$INSTALL_DIR/pyproject.toml" >"$VENV/pyproject.sha256"
 
 # 5. register the MCP server with Claude Code
-BIN="$VENV/bin/reel-watcher"
-[ -x "$BIN" ] || die "reel-watcher entry point not found at $BIN"
+BIN="$VENV/bin/filmroom"
+[ -x "$BIN" ] || die "filmroom entry point not found at $BIN"
 
 if command -v claude >/dev/null 2>&1; then
     say "registering MCP server '$MCP_NAME' with Claude Code (user scope)"

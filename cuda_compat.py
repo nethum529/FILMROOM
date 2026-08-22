@@ -19,7 +19,7 @@ import importlib.util
 import os
 import sys
 
-_RESTART_FLAG = "__REEL_WATCHER_RESTARTED"
+_RESTART_FLAG = "__FILMROOM_RESTARTED"
 
 # Each wheel ships its shared libraries under <package>/lib.
 _NVIDIA_LIB_PACKAGES = ("nvidia.cublas", "nvidia.cudnn")

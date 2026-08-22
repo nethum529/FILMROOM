@@ -107,7 +107,7 @@ def test_health_x_auth_token_found_and_missing(monkeypatch):
 
 
 def test_health_cache_db_counts_rows(monkeypatch, tmp_path):
-    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+    monkeypatch.setenv("FILMROOM_CACHE", str(tmp_path / "transcripts.db"))
     import cache
 
     cache.cache_set("https://example.com/a", content="hello")
@@ -121,7 +121,7 @@ def test_health_cache_db_counts_rows(monkeypatch, tmp_path):
 def test_health_check_never_raises_and_covers_all_checks(
     monkeypatch, tmp_path, capsys
 ):
-    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+    monkeypatch.setenv("FILMROOM_CACHE", str(tmp_path / "transcripts.db"))
 
     def broken_run(cmd, **kwargs):
         raise FileNotFoundError(2, "No such file or directory", cmd[0])

@@ -1,14 +1,79 @@
 import json
 import os
+import shutil
 import sqlite3
+import sys
 import time
 
 
+# Back compat for the old project name. The old directory is moved to
+# the new one once; nothing is ever deleted.
+_LEGACY_ENV = "REEL_WATCHER_CACHE"
+_LEGACY_DIRNAME = "reel-watcher"
+_DIRNAME = "filmroom"
+_DB_NAME = "transcripts.db"
+
+_warned_legacy_env: set[str] = set()
+_warned_stale_dir: set[str] = set()
+
+
+def _log(message: str) -> None:
+    print(f"[filmroom] {message}", file=sys.stderr)
+
+
 def cache_path() -> str:
-    return os.environ.get(
-        "REEL_WATCHER_CACHE",
-        os.path.expanduser("~/.cache/reel-watcher/transcripts.db"),
-    )
+    """Resolve the transcript database path.
+
+    Order:
+    1. FILMROOM_CACHE, when set.
+    2. REEL_WATCHER_CACHE, when set, with a one line rename warning.
+    3. ~/.cache/filmroom/transcripts.db. When that directory does not
+       exist yet but ~/.cache/reel-watcher does, the whole old
+       directory moves to the new name first.
+    """
+    override = os.environ.get("FILMROOM_CACHE")
+    if override:
+        return override
+
+    legacy = os.environ.get(_LEGACY_ENV)
+    if legacy:
+        if legacy not in _warned_legacy_env:
+            _warned_legacy_env.add(legacy)
+            _log(
+                f"{_LEGACY_ENV} is renamed to FILMROOM_CACHE; "
+                "using its value this run."
+            )
+        return legacy
+
+    return _default_path_with_migration()
+
+
+def _default_path_with_migration() -> str:
+    new_dir = os.path.join(_cache_root(), _DIRNAME)
+    old_dir = os.path.join(_cache_root(), _LEGACY_DIRNAME)
+
+    new_exists = os.path.isdir(new_dir)
+    old_exists = os.path.isdir(old_dir)
+
+    if not new_exists and old_exists:
+        try:
+            os.makedirs(os.path.dirname(new_dir), exist_ok=True)
+            shutil.move(old_dir, new_dir)
+            _log(f"moved cache directory {old_dir} to {new_dir}")
+        except OSError as exc:
+            _log(f"could not move {old_dir} to {new_dir}: {exc}")
+    elif new_exists and old_exists and old_dir not in _warned_stale_dir:
+        _warned_stale_dir.add(old_dir)
+        _log(
+            f"old cache directory {old_dir} still exists; "
+            "delete it by hand if you want."
+        )
+
+    return os.path.join(new_dir, _DB_NAME)
+
+
+def _cache_root() -> str:
+    return os.path.expanduser("~/.cache")
 
 
 # Columns added after the first release. Older databases are migrated

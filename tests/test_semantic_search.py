@@ -33,7 +33,7 @@ def test_trim_snippet_collapses_whitespace_and_cuts_on_word_boundary():
 
 
 def _seed_posts(monkeypatch, tmp_path):
-    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+    monkeypatch.setenv("FILMROOM_CACHE", str(tmp_path / "transcripts.db"))
     cache.cache_set(
         "https://example.com/ai-tools",
         content="An AI coding assistant that edits whole repos.",
@@ -139,7 +139,7 @@ def test_hybrid_search_degrades_to_fts_without_semantic(monkeypatch, tmp_path):
 
 
 def test_hybrid_search_empty_query_returns_empty_list(monkeypatch, tmp_path):
-    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+    monkeypatch.setenv("FILMROOM_CACHE", str(tmp_path / "transcripts.db"))
     assert search.hybrid_search("   ") == []
 
 
@@ -175,7 +175,7 @@ def test_end_to_end_hybrid_with_fake_embeddings(monkeypatch, tmp_path, fake_embe
 
 
 def test_reindex_reports_degradation_when_sqlite_vec_missing(monkeypatch, tmp_path, fake_embeddings):
-    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+    monkeypatch.setenv("FILMROOM_CACHE", str(tmp_path / "transcripts.db"))
     cache.cache_set("https://example.com/x", content="some content")
     monkeypatch.setitem(sys.modules, "sqlite_vec", None)
     # force table creation to retry under the patched import state
@@ -187,7 +187,7 @@ def test_reindex_reports_degradation_when_sqlite_vec_missing(monkeypatch, tmp_pa
 
 
 def test_index_embeddings_reports_missing_model(monkeypatch, tmp_path):
-    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+    monkeypatch.setenv("FILMROOM_CACHE", str(tmp_path / "transcripts.db"))
     import embeddings
 
     cache.cache_set("https://example.com/x", content="some content")
@@ -206,7 +206,7 @@ def test_index_embeddings_reports_missing_model(monkeypatch, tmp_path):
 def test_semantic_stack_unavailable_when_sentence_transformers_missing(
     monkeypatch, tmp_path
 ):
-    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+    monkeypatch.setenv("FILMROOM_CACHE", str(tmp_path / "transcripts.db"))
     import embeddings
 
     embeddings.reset_model()

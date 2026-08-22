@@ -5,7 +5,7 @@ import search
 
 
 def test_search_cache_returns_keyword_matches(monkeypatch, tmp_path):
-    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+    monkeypatch.setenv("FILMROOM_CACHE", str(tmp_path / "transcripts.db"))
 
     cache.cache_set(
         "https://example.com/match",
@@ -32,7 +32,7 @@ def test_search_cache_returns_keyword_matches(monkeypatch, tmp_path):
 
 
 def test_search_cache_finds_rows_cached_before_fts_exists(monkeypatch, tmp_path):
-    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+    monkeypatch.setenv("FILMROOM_CACHE", str(tmp_path / "transcripts.db"))
 
     cache.cache_set(
         "https://example.com/preexisting-match",
@@ -53,7 +53,7 @@ def test_search_cache_finds_rows_cached_before_fts_exists(monkeypatch, tmp_path)
 
 
 def test_search_cache_returns_empty_list_for_non_match(monkeypatch, tmp_path):
-    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+    monkeypatch.setenv("FILMROOM_CACHE", str(tmp_path / "transcripts.db"))
     cache.cache_set("https://example.com/video", content="Only talks about ceramics.")
     search.rebuild_fts_index()
 
@@ -61,7 +61,7 @@ def test_search_cache_returns_empty_list_for_non_match(monkeypatch, tmp_path):
 
 
 def test_search_cache_works_without_sqlite_vec(monkeypatch, tmp_path):
-    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+    monkeypatch.setenv("FILMROOM_CACHE", str(tmp_path / "transcripts.db"))
     monkeypatch.setitem(sys.modules, "sqlite_vec", None)
 
     cache.cache_set(

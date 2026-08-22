@@ -53,7 +53,7 @@ def _no_heavy_work(monkeypatch):
 @pytest.fixture
 def temp_cache(monkeypatch, tmp_path):
     db_path = tmp_path / "transcripts.db"
-    monkeypatch.setenv("REEL_WATCHER_CACHE", str(db_path))
+    monkeypatch.setenv("FILMROOM_CACHE", str(db_path))
     return db_path
 
 

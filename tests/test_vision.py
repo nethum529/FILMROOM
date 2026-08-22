@@ -12,7 +12,7 @@ import vision
 @pytest.fixture
 def tmp_cache(tmp_path, monkeypatch):
     db = tmp_path / "transcripts.db"
-    monkeypatch.setenv("REEL_WATCHER_CACHE", str(db))
+    monkeypatch.setenv("FILMROOM_CACHE", str(db))
     cache.get_connection().close()  # create schema
     return db
 

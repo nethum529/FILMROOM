@@ -41,14 +41,14 @@ OPERATIONS = (
 )
 
 OPS_CACHE_PATH = os.environ.get(
-    "REEL_WATCHER_X_OPS",
-    os.path.expanduser("~/.cache/reel-watcher/x_ops.json"),
+    "FILMROOM_X_OPS",
+    os.path.expanduser("~/.cache/filmroom/x_ops.json"),
 )
 OPS_MAX_AGE_SECONDS = 24 * 3600
 
 
 def log(message: str) -> None:
-    print(f"[reel-watcher] x_api: {message}", file=sys.stderr)
+    print(f"[filmroom] x_api: {message}", file=sys.stderr)
 
 
 class OpsStaleError(RuntimeError):

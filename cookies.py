@@ -2,8 +2,8 @@
 
 Resolves one cookie source at import time:
 
-1. REEL_WATCHER_COOKIE_PROFILE: path to a Firefox-family profile dir
-2. REEL_WATCHER_BROWSER: raw yt-dlp --cookies-from-browser value, passed through
+1. FILMROOM_COOKIE_PROFILE: path to a Firefox-family profile dir
+2. FILMROOM_BROWSER: raw yt-dlp --cookies-from-browser value, passed through
 3. Scan known Firefox-family roots. Prefer the profile whose cookies.sqlite
    holds an instagram.com sessionid cookie. Fall back to the most recently
    modified profile.
@@ -22,8 +22,8 @@ import sys
 import tempfile
 from urllib.parse import urlparse
 
-PROFILE_ENV = "REEL_WATCHER_COOKIE_PROFILE"
-BROWSER_ENV = "REEL_WATCHER_BROWSER"
+PROFILE_ENV = "FILMROOM_COOKIE_PROFILE"
+BROWSER_ENV = "FILMROOM_BROWSER"
 
 # Scanned in order when no env override is set.
 _SCAN_ROOTS = (
@@ -45,7 +45,7 @@ _BINARY_CANDIDATES = {
 
 
 def _log(message: str) -> None:
-    print(f"[reel-watcher] cookies: {message}", file=sys.stderr)
+    print(f"[filmroom] cookies: {message}", file=sys.stderr)
 
 
 def _detect_browser() -> str | None:
@@ -89,7 +89,7 @@ def _copy_cookies_db(profile_dir: str) -> str:
     Raises FileNotFoundError if the profile has no cookies.sqlite.
     """
     src = os.path.join(profile_dir, "cookies.sqlite")
-    tmpdir = tempfile.mkdtemp(prefix="reel-watcher-cookies-")
+    tmpdir = tempfile.mkdtemp(prefix="filmroom-cookies-")
     dst = os.path.join(tmpdir, "cookies.sqlite")
     shutil.copy2(src, dst)
     for suffix in ("-wal", "-shm"):

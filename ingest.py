@@ -45,7 +45,7 @@ YT_DLP_ATTEMPTS = 2
 
 
 def log(message: str) -> None:
-    print(f"[reel-watcher] ingest: {message}", file=sys.stderr)
+    print(f"[filmroom] ingest: {message}", file=sys.stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -633,7 +633,7 @@ def process_media(media: dict, force: bool = False, lang: str = "en") -> dict:
         if taken_at else None
     )
 
-    with tempfile.TemporaryDirectory(prefix="reel-watcher-ig-") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="filmroom-ig-") as tmpdir:
         transcript = ""
         needs_vision = 0
         slides_text = ""

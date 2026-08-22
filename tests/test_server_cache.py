@@ -9,7 +9,7 @@ import server
 
 
 def test_get_transcript_returns_cached_content_without_rerunning_pipeline(monkeypatch, tmp_path):
-    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+    monkeypatch.setenv("FILMROOM_CACHE", str(tmp_path / "transcripts.db"))
 
     calls = {"caption": 0, "transcript": 0}
 
@@ -59,7 +59,7 @@ def test_ytdlp_injects_cookies_only_for_cookie_hosts(monkeypatch):
 
 
 def test_search_tools_are_registered_mcp_tools(monkeypatch, tmp_path, fake_embeddings):
-    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+    monkeypatch.setenv("FILMROOM_CACHE", str(tmp_path / "transcripts.db"))
 
     def fake_hybrid_search(query, limit, folder_id=None):
         return [{"url": "https://example.com/x", "score": 1.0}]
@@ -83,7 +83,7 @@ def test_search_tools_are_registered_mcp_tools(monkeypatch, tmp_path, fake_embed
 
 
 def test_get_post_returns_capped_brief(monkeypatch, tmp_path):
-    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+    monkeypatch.setenv("FILMROOM_CACHE", str(tmp_path / "transcripts.db"))
 
     cache.cache_set(
         "https://example.com/full",
@@ -117,7 +117,7 @@ def test_get_post_returns_capped_brief(monkeypatch, tmp_path):
 def test_get_post_slide_zero_and_negative_index_return_signal_not_error(
     monkeypatch, tmp_path
 ):
-    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+    monkeypatch.setenv("FILMROOM_CACHE", str(tmp_path / "transcripts.db"))
 
     cache.cache_set(
         "https://example.com/carousel",
@@ -140,7 +140,7 @@ def test_get_post_slide_zero_and_negative_index_return_signal_not_error(
 
 
 def test_reindex_search_reports_counts(monkeypatch, tmp_path, fake_embeddings):
-    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+    monkeypatch.setenv("FILMROOM_CACHE", str(tmp_path / "transcripts.db"))
 
     cache.cache_set("https://example.com/a", content="alpha alpha beta")
     cache.cache_set("https://example.com/b", content="gamma delta")

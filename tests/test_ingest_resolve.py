@@ -10,7 +10,7 @@ import ingest
 
 @pytest.fixture(autouse=True)
 def temp_cache(monkeypatch, tmp_path):
-    monkeypatch.setenv("REEL_WATCHER_CACHE", str(tmp_path / "transcripts.db"))
+    monkeypatch.setenv("FILMROOM_CACHE", str(tmp_path / "transcripts.db"))
     return tmp_path
 
 

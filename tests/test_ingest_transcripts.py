@@ -93,7 +93,6 @@ def test_no_speech_music_reel_gets_placeholder_and_needs_vision(monkeypatch):
     monkeypatch.setattr(
         ingest, "transcribe_audio", lambda path: tr("", duration=10.0)
     )
-    monkeypatch.setattr(ingest, "demucs_available", lambda: False)
 
     reel = make_reel(
         audio_type="licensed_music",
@@ -111,7 +110,6 @@ def test_no_speech_without_music_info(monkeypatch):
     monkeypatch.setattr(
         ingest, "transcribe_audio", lambda path: tr("", duration=10.0)
     )
-    monkeypatch.setattr(ingest, "demucs_available", lambda: False)
 
     reel = make_reel(audio_type="original_sounds")  # music_info None
     transcript, needs_vision = ingest.transcribe_video_media(reel, "/tmp/x")
@@ -120,14 +118,13 @@ def test_no_speech_without_music_info(monkeypatch):
     assert needs_vision == 1
 
 
-def test_low_confidence_licensed_music_without_demucs_gets_prefix(monkeypatch):
+def test_low_confidence_licensed_music_gets_prefix(monkeypatch):
     monkeypatch.setattr(ingest, "fetch_srt_text", lambda media, tmpdir: None)
     monkeypatch.setattr(ingest, "get_audio_input", lambda media, tmpdir: "a")
     monkeypatch.setattr(
         ingest, "transcribe_audio",
         lambda path: tr("mumbled words", logprob=-1.5, duration=4.0),
     )
-    monkeypatch.setattr(ingest, "demucs_available", lambda: False)
 
     reel = make_reel(audio_type="licensed_music")
     transcript, needs_vision = ingest.transcribe_video_media(reel, "/tmp/x")
@@ -136,120 +133,15 @@ def test_low_confidence_licensed_music_without_demucs_gets_prefix(monkeypatch):
     assert needs_vision == 0
 
 
-def test_low_confidence_licensed_music_with_demucs_uses_vocals(monkeypatch):
-    monkeypatch.setattr(ingest, "fetch_srt_text", lambda media, tmpdir: None)
-    monkeypatch.setattr(ingest, "get_audio_input", lambda media, tmpdir: "a")
-    results = {
-        "a": tr("garbled", logprob=-1.5, duration=8.0),
-        "vocals.wav": tr("clear vocals text", logprob=-0.3),
-    }
-    monkeypatch.setattr(ingest, "transcribe_audio", lambda path: results[path])
-    monkeypatch.setattr(ingest, "demucs_available", lambda: True)
-    monkeypatch.setattr(
-        ingest, "separate_vocals", lambda audio, tmpdir: "vocals.wav"
-    )
-
-    reel = make_reel(audio_type="licensed_music")
-    transcript, _ = ingest.transcribe_video_media(reel, "/tmp/x")
-
-    assert transcript == "clear vocals text"
-
-
-def test_low_confidence_demucs_failure_falls_back_to_prefix(monkeypatch):
-    monkeypatch.setattr(ingest, "fetch_srt_text", lambda media, tmpdir: None)
-    monkeypatch.setattr(ingest, "get_audio_input", lambda media, tmpdir: "a")
-    monkeypatch.setattr(
-        ingest, "transcribe_audio",
-        lambda path: tr("garbled", logprob=-1.5, duration=2.0),
-    )
-    monkeypatch.setattr(ingest, "demucs_available", lambda: True)
-    monkeypatch.setattr(ingest, "separate_vocals", lambda audio, tmpdir: None)
-
-    reel = make_reel(audio_type="licensed_music")
-    transcript, _ = ingest.transcribe_video_media(reel, "/tmp/x")
-
-    assert transcript == "[low confidence] garbled"
-
-
-# ---------------------------------------------------------------------------
-# Signal-gated escalation (the quiet-music-over-talk edge case)
-# ---------------------------------------------------------------------------
-
-def test_talk_over_quiet_music_short_junk_escalates_to_vocals(monkeypatch):
-    # The owner's edge case: someone talking over quiet background music,
-    # tagged original_sounds. Whisper returns a two-word fragment; the
-    # gate fires on chars/second and the vocals pass rescues full speech.
-    monkeypatch.setattr(ingest, "fetch_srt_text", lambda media, tmpdir: None)
-    monkeypatch.setattr(ingest, "get_audio_input", lambda media, tmpdir: "a")
-    speech = "here is the actual sentence the person says in the video " * 3
-    results = {
-        "a": tr("Okay.", logprob=-0.6, no_speech_prob=0.3, duration=58.0),
-        "vocals.wav": tr(speech.strip(), logprob=-0.45, duration=57.0),
-    }
-    monkeypatch.setattr(ingest, "transcribe_audio", lambda path: results[path])
-    monkeypatch.setattr(ingest, "demucs_available", lambda: True)
-    monkeypatch.setattr(
-        ingest, "separate_vocals", lambda audio, tmpdir: "vocals.wav"
-    )
-
-    reel = make_reel(audio_type="original_sounds")
-    transcript, needs_vision = ingest.transcribe_video_media(reel, "/tmp/x")
-
-    assert transcript == speech.strip()
-    assert needs_vision == 0
-
-
-def test_healthy_pass_never_runs_separation(monkeypatch):
-    monkeypatch.setattr(ingest, "fetch_srt_text", lambda media, tmpdir: None)
-    monkeypatch.setattr(ingest, "get_audio_input", lambda media, tmpdir: "a")
-    monkeypatch.setattr(
-        ingest, "transcribe_audio",
-        lambda path: tr("a full healthy transcript of clear speech",
-                        logprob=-0.4, no_speech_prob=0.05, duration=4.0),
-    )
-    monkeypatch.setattr(ingest, "demucs_available", lambda: True)
-
-    def boom(audio, tmpdir):
-        raise AssertionError("separation must not run on a healthy pass")
-
-    monkeypatch.setattr(ingest, "separate_vocals", boom)
-
-    reel = make_reel(audio_type="original_sounds")
-    transcript, _ = ingest.transcribe_video_media(reel, "/tmp/x")
-
-    assert transcript == "a full healthy transcript of clear speech"
-
-
-def test_gate_fires_but_missing_extra_falls_back_quietly(monkeypatch):
-    # demucs not installed: bad-looking pass keeps the plain result.
-    monkeypatch.setattr(ingest, "fetch_srt_text", lambda media, tmpdir: None)
-    monkeypatch.setattr(ingest, "get_audio_input", lambda media, tmpdir: "a")
-    monkeypatch.setattr(ingest, "demucs_available", lambda: False)
-
-    def boom(audio, tmpdir):
-        raise AssertionError("separation must not run without the extra")
-
-    monkeypatch.setattr(ingest, "separate_vocals", boom)
-
-    reel = make_reel(audio_type="original_sounds")
-    # Too-short trigger, not low-confidence: result stays unprefixed.
-    junk = tr("Okay.", logprob=-0.6, duration=58.0)
-    monkeypatch.setattr(ingest, "transcribe_audio", lambda path: junk)
-
-    transcript, _ = ingest.transcribe_video_media(reel, "/tmp/x")
-
-    assert transcript == "Okay."
-
-
-def test_low_confidence_original_sound_separation_fails_gets_prefix(monkeypatch):
+def test_low_confidence_original_sound_also_gets_prefix(monkeypatch):
+    # The gate is signal-based, not tag-based: a low-confidence pass on
+    # an original_sounds reel is marked exactly like licensed_music.
     monkeypatch.setattr(ingest, "fetch_srt_text", lambda media, tmpdir: None)
     monkeypatch.setattr(ingest, "get_audio_input", lambda media, tmpdir: "a")
     monkeypatch.setattr(
         ingest, "transcribe_audio",
         lambda path: tr("decent words", logprob=-1.2, duration=4.0),
     )
-    monkeypatch.setattr(ingest, "demucs_available", lambda: True)
-    monkeypatch.setattr(ingest, "separate_vocals", lambda audio, tmpdir: None)
 
     reel = make_reel(audio_type="original_sounds")
     transcript, _ = ingest.transcribe_video_media(reel, "/tmp/x")
@@ -257,73 +149,41 @@ def test_low_confidence_original_sound_separation_fails_gets_prefix(monkeypatch)
     assert transcript == "[low confidence] decent words"
 
 
-def test_low_confidence_plain_beats_worse_vocals_stays_clean(monkeypatch):
-    # Escalation ran and lost on confidence: plain wins on merit, so it
-    # is returned without the distrust prefix.
+# ---------------------------------------------------------------------------
+# Quality gate behaviour in the decision tree
+# ---------------------------------------------------------------------------
+
+def test_healthy_pass_returns_plain_text(monkeypatch):
     monkeypatch.setattr(ingest, "fetch_srt_text", lambda media, tmpdir: None)
     monkeypatch.setattr(ingest, "get_audio_input", lambda media, tmpdir: "a")
-    results = {
-        "a": tr("plain words here", logprob=-1.2, duration=6.0),
-        "vocals.wav": tr("mush from separation artifacts", logprob=-1.9),
-    }
-    monkeypatch.setattr(ingest, "transcribe_audio", lambda path: results[path])
-    monkeypatch.setattr(ingest, "demucs_available", lambda: True)
-    monkeypatch.setattr(
-        ingest, "separate_vocals", lambda audio, tmpdir: "vocals.wav"
-    )
+    healthy = tr("a full healthy transcript of clear speech",
+                 logprob=-0.4, no_speech_prob=0.05, duration=4.0)
+    monkeypatch.setattr(ingest, "transcribe_audio", lambda path: healthy)
+
+    reel = make_reel(audio_type="original_sounds")
+    transcript, needs_vision = ingest.transcribe_video_media(reel, "/tmp/x")
+
+    assert transcript == "a full healthy transcript of clear speech"
+    assert needs_vision == 0
+
+
+def test_too_short_pass_returns_plain_unprefixed(monkeypatch):
+    # Junk fragment on a long reel trips the shortness rule; without a
+    # better alternative the text is kept as-is (no distrust prefix,
+    # that is reserved for low confidence).
+    monkeypatch.setattr(ingest, "fetch_srt_text", lambda media, tmpdir: None)
+    monkeypatch.setattr(ingest, "get_audio_input", lambda media, tmpdir: "a")
+    junk = tr("Okay.", logprob=-0.6, no_speech_prob=0.3, duration=58.0)
+    monkeypatch.setattr(ingest, "transcribe_audio", lambda path: junk)
 
     reel = make_reel(audio_type="original_sounds")
     transcript, _ = ingest.transcribe_video_media(reel, "/tmp/x")
 
-    assert transcript == "plain words here"
-
-
-def test_no_speech_escalates_and_finds_buried_speech(monkeypatch):
-    # VAD dropped everything (quiet talk under music); separation finds it.
-    monkeypatch.setattr(ingest, "fetch_srt_text", lambda media, tmpdir: None)
-    monkeypatch.setattr(ingest, "get_audio_input", lambda media, tmpdir: "a")
-    results = {
-        "a": tr("", duration=42.0),
-        "vocals.wav": tr("speech that silero missed under the music",
-                         logprob=-0.5),
-    }
-    monkeypatch.setattr(ingest, "transcribe_audio", lambda path: results[path])
-    monkeypatch.setattr(ingest, "demucs_available", lambda: True)
-    monkeypatch.setattr(
-        ingest, "separate_vocals", lambda audio, tmpdir: "vocals.wav"
-    )
-
-    reel = make_reel(audio_type="original_sounds")
-    transcript, needs_vision = ingest.transcribe_video_media(reel, "/tmp/x")
-
-    assert transcript == "speech that silero missed under the music"
-    assert needs_vision == 0
-
-
-def test_no_speech_still_empty_after_separation_gets_placeholder(monkeypatch):
-    monkeypatch.setattr(ingest, "fetch_srt_text", lambda media, tmpdir: None)
-    monkeypatch.setattr(ingest, "get_audio_input", lambda media, tmpdir: "a")
-    monkeypatch.setattr(
-        ingest, "transcribe_audio",
-        lambda path: tr("", duration=42.0),  # empty for both passes
-    )
-    monkeypatch.setattr(ingest, "demucs_available", lambda: True)
-    monkeypatch.setattr(
-        ingest, "separate_vocals", lambda audio, tmpdir: "vocals.wav"
-    )
-    monkeypatch.setattr(
-        ingest, "music_label", lambda media: "Neon Nights - DJ Test"
-    )
-
-    reel = make_reel(audio_type="licensed_music")
-    transcript, needs_vision = ingest.transcribe_video_media(reel, "/tmp/x")
-
-    assert transcript == "[music: Neon Nights - DJ Test]"
-    assert needs_vision == 1
+    assert transcript == "Okay."
 
 
 # ---------------------------------------------------------------------------
-# Gate and picker unit tests
+# Gate unit tests
 # ---------------------------------------------------------------------------
 
 def test_looks_bad_reason_matrix():
@@ -348,23 +208,6 @@ def test_looks_bad_reason_matrix():
     # Exactly at thresholds counts as acceptable (strict comparisons).
     assert ingest.looks_bad(tr("z" * 25, logprob=-1.0,
                                no_speech_prob=0.75, duration=10.0)) is None
-
-
-def test_pick_transcript_rules():
-    plain = tr("plain", logprob=-0.5)
-    # Empty vocals never wins.
-    assert ingest.pick_transcript(plain, tr("")) is plain
-    # Near tie: longer text wins.
-    vocal_longer = tr("much longer vocals transcript", logprob=-0.55)
-    assert ingest.pick_transcript(plain, vocal_longer) is vocal_longer
-    # Clear confidence gap decides regardless of length.
-    confident_short = tr("v", logprob=-0.1)
-    longer_dumber = tr("a much longer but less confident transcript",
-                       logprob=-0.5)
-    assert ingest.pick_transcript(longer_dumber, confident_short) \
-        is confident_short
-    assert ingest.pick_transcript(confident_short, longer_dumber) \
-        is confident_short
 
 
 # ---------------------------------------------------------------------------

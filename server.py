@@ -1,27 +1,14 @@
 import os
 import sys
 
-# LD_LIBRARY_PATH must be present when the process starts — os.environ changes
-# after startup don't affect the dynamic linker's search path cache.
-# If the CUDA 13-only compat dir exists and we haven't restarted yet, re-exec
-# ourselves with the correct env so ctranslate2 can find libcublas.so.12.
-#
-# To set up the compat dir on a CUDA 13-only system:
-#   mkdir -p ~/.local/lib/cuda-compat
-#   ln -sf /opt/cuda/lib64/libcublas.so.13   ~/.local/lib/cuda-compat/libcublas.so.12
-#   ln -sf /opt/cuda/lib64/libcublasLt.so.13 ~/.local/lib/cuda-compat/libcublasLt.so.12
-#   ln -sf /opt/cuda/lib64/libcudart.so.13   ~/.local/lib/cuda-compat/libcudart.so.12
-_CUDA_COMPAT = os.path.expanduser("~/.local/lib/cuda-compat")
-if os.path.isdir(_CUDA_COMPAT) and "__REEL_WATCHER_RESTARTED" not in os.environ:
-    _env = {
-        **os.environ,
-        "LD_LIBRARY_PATH": _CUDA_COMPAT + ":" + os.environ.get("LD_LIBRARY_PATH", ""),
-        "__REEL_WATCHER_RESTARTED": "1",
-    }
-    os.execve(sys.executable, [sys.executable] + sys.argv, _env)
+# The CUDA 13 compat re-exec must happen before ctranslate2 loads.
+import cuda_compat
+
+cuda_compat.ensure()
 
 import glob
 import io
+import re
 import subprocess
 import tempfile
 
@@ -31,6 +18,8 @@ from mcp.server.fastmcp import FastMCP
 
 import cache
 import cookies
+import ig_api
+import ingest
 import instagram
 import search
 import tagging
@@ -215,6 +204,10 @@ def _source_from_url(url: str) -> str:
     return ""
 
 
+def _is_instagram_post_url(url: str) -> bool:
+    return bool(re.search(r"instagram\.com/(?:p|reel|tv)/[A-Za-z0-9_-]+", url))
+
+
 @mcp.tool()
 def get_transcript(url: str, lang: str = "en") -> str:
     """Get all text content from a short-form video or image carousel URL.
@@ -229,6 +222,17 @@ def get_transcript(url: str, lang: str = "en") -> str:
     hit = cache.cache_get(url)
     if hit:
         return hit["content"]
+
+    # Instagram post/reel URLs go through the private API pipeline.
+    if _is_instagram_post_url(url):
+        try:
+            record = ingest.process_single_url(url, lang=lang)
+            if record["status"] != "failed":
+                cached = cache.cache_get(url) or cache.cache_get(record["url"])
+                if cached:
+                    return cached["content"]
+        except Exception as e:
+            print(f"[reel-watcher] API path failed for {url}: {e}", file=sys.stderr)
 
     parts: list[str] = []
 
@@ -285,6 +289,25 @@ def get_transcripts_from_page(url: str, lang: str = "en") -> list:
         results.append({"url": video_url, "content": content})
 
     return results
+
+
+@mcp.tool()
+def list_saved_folders() -> list:
+    """List Instagram saved folders (collections) with names, ids, and counts."""
+    return ig_api.list_collections()
+
+
+@mcp.tool()
+def index_saved_folder(folder: str, force: bool = False, limit: int = 0) -> dict:
+    """Ingest every post of one Instagram saved folder into the cache.
+
+    Accepts the folder name, the collection URL, or the numeric collection id.
+    Processes posts sequentially and paginates until the folder is exhausted.
+    Pass limit > 0 to cap how many posts are processed (e.g. a quick first
+    run on a large folder). Returns {collection_id, total, new, skipped,
+    failed, seconds}.
+    """
+    return ingest.ingest_collection(folder, force=force, limit=limit)
 
 
 @mcp.tool()

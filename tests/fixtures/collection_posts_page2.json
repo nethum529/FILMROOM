@@ -1,0 +1,14 @@
+{
+  "items": [
+    {
+      "media": {
+        "pk": 1003,
+        "code": "CCC333CCC",
+        "media_type": 1,
+        "product_type": "feed"
+      }
+    }
+  ],
+  "more_available": false,
+  "status": "ok"
+}

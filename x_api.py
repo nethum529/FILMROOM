@@ -253,6 +253,16 @@ def invalidate_ops() -> None:
 # Session
 # ---------------------------------------------------------------------------
 
+def extract_tweet_id(url: str) -> str:
+    """Pull the numeric status id out of an x.com/twitter.com status URL."""
+    match = re.search(
+        r"(?:x|twitter)\.com/[^/]+/status(?:es)?/(\d+)", url
+    )
+    if not match:
+        raise ValueError(f"Not an X status URL: {url}")
+    return match.group(1)
+
+
 def make_session() -> requests.Session:
     """Build a requests.Session with X cookies and GraphQL auth headers."""
     raw_cookies = cookies.get_cookies_for_domain("x.com")
@@ -450,7 +460,10 @@ def bookmarks(
                 yielded = True
                 yield result
         cursor = _bottom_cursor(timeline)
-        if not cursor:
+        # Stop on a missing cursor, or on a page with no tweets at all:
+        # some responses keep a stale bottom cursor around after the
+        # timeline is exhausted.
+        if not cursor or not yielded:
             break
         variables["cursor"] = cursor
         time.sleep(PAGE_SLEEP_SECONDS)

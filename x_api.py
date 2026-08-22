@@ -153,7 +153,7 @@ def discover_operations(session: requests.Session | None = None) -> dict:
     Bearer token from main.js, then walks the webpack chunk map for the
     Bookmark route chunks that carry the bookmark operation registry.
     """
-    session = session or make_session()
+    session = session or cookie_session()
     response = session.get(BASE_URL + "/i/bookmarks", timeout=30)
     response.raise_for_status()
     html = response.text
@@ -253,6 +253,9 @@ def invalidate_ops() -> None:
 # Session
 # ---------------------------------------------------------------------------
 
+_SESSION: requests.Session | None = None
+
+
 def extract_tweet_id(url: str) -> str:
     """Pull the numeric status id out of an x.com/twitter.com status URL."""
     match = re.search(
@@ -263,10 +266,14 @@ def extract_tweet_id(url: str) -> str:
     return match.group(1)
 
 
-def make_session() -> requests.Session:
-    """Build a requests.Session with X cookies and GraphQL auth headers."""
-    raw_cookies = cookies.get_cookies_for_domain("x.com")
+def cookie_session() -> requests.Session:
+    """Session with just the profile cookies and a browser UA.
+
+    No Bearer header: discovery itself needs this, and make_session
+    depends on discovery, so the two must not call each other.
+    """
     session = requests.Session()
+    raw_cookies = cookies.get_cookies_for_domain("x.com")
     for cookie in raw_cookies:
         session.cookies.set(
             cookie["name"],
@@ -274,13 +281,22 @@ def make_session() -> requests.Session:
             domain=cookie["domain"].lstrip("."),
             path=cookie["path"] or "/",
         )
-    csrf = next((c["value"] for c in raw_cookies if c["name"] == "ct0"), "")
+    session.headers["User-Agent"] = USER_AGENT
+    return session
+
+
+def make_session() -> requests.Session:
+    """Build a requests.Session with X cookies and GraphQL auth headers."""
+    session = cookie_session()
+    csrf = next(
+        (c.value for c in session.cookies if c.name == "ct0"),
+        "",
+    )
     if not csrf:
         raise RuntimeError("no ct0 cookie found for x.com; log into X first")
     bearer = get_ops()["bearer"]
     session.headers.update(
         {
-            "User-Agent": USER_AGENT,
             "authorization": f"Bearer {bearer}",
             "x-csrf-token": csrf,
             "x-twitter-auth-type": "OAuth2Session",

@@ -11,6 +11,31 @@ def cache_path() -> str:
     )
 
 
+# Columns added after the first release. Older databases are migrated
+# in get_connection with guarded ALTER TABLE statements.
+_NEW_COLUMNS = (
+    ("needs_vision", "INTEGER DEFAULT 0"),
+    ("like_count", "INTEGER"),
+    ("play_count", "INTEGER"),
+    ("saved_collection_ids", "TEXT"),
+    ("media_type", "INTEGER"),
+    ("code", "TEXT"),
+)
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    existing = {
+        row[1] for row in conn.execute("PRAGMA table_info(transcripts)").fetchall()
+    }
+    for name, decl in _NEW_COLUMNS:
+        if name in existing:
+            continue
+        try:
+            conn.execute(f"ALTER TABLE transcripts ADD COLUMN {name} {decl}")
+        except sqlite3.OperationalError:
+            pass
+
+
 def get_connection() -> sqlite3.Connection:
     path = cache_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -35,6 +60,7 @@ def get_connection() -> sqlite3.Connection:
         )
         """
     )
+    _migrate(conn)
     conn.commit()
     return conn
 
@@ -42,6 +68,9 @@ def get_connection() -> sqlite3.Connection:
 def _row_to_post(row: sqlite3.Row) -> dict:
     post = dict(row)
     post["tags"] = json.loads(post["tags"] or "[]")
+    post["saved_collection_ids"] = json.loads(
+        post.get("saved_collection_ids") or "[]"
+    )
     return {
         "id": post["id"],
         "url": post["url"],
@@ -55,6 +84,12 @@ def _row_to_post(row: sqlite3.Row) -> dict:
         "view_count": post["view_count"],
         "tags": post["tags"],
         "fetched_at": post["fetched_at"],
+        "needs_vision": bool(post.get("needs_vision") or 0),
+        "like_count": post.get("like_count"),
+        "play_count": post.get("play_count"),
+        "saved_collection_ids": post["saved_collection_ids"],
+        "media_type": post.get("media_type"),
+        "code": post.get("code"),
     }
 
 
@@ -87,6 +122,12 @@ def cache_set(
     posted_at=None,
     view_count=None,
     tags=None,
+    needs_vision=0,
+    like_count=None,
+    play_count=None,
+    saved_collection_ids=None,
+    media_type=None,
+    code="",
     ttl_days=30,
 ) -> None:
     fetched_at = int(time.time())
@@ -95,8 +136,10 @@ def cache_set(
             """
             INSERT INTO transcripts (
                 url, id, source, caption, transcript, slides, content, creator,
-                posted_at, view_count, tags, fetched_at, ttl_days
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                posted_at, view_count, tags, fetched_at, ttl_days,
+                needs_vision, like_count, play_count, saved_collection_ids,
+                media_type, code
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(url) DO UPDATE SET
                 id = excluded.id,
                 source = excluded.source,
@@ -109,7 +152,13 @@ def cache_set(
                 view_count = excluded.view_count,
                 tags = excluded.tags,
                 fetched_at = excluded.fetched_at,
-                ttl_days = excluded.ttl_days
+                ttl_days = excluded.ttl_days,
+                needs_vision = excluded.needs_vision,
+                like_count = excluded.like_count,
+                play_count = excluded.play_count,
+                saved_collection_ids = excluded.saved_collection_ids,
+                media_type = excluded.media_type,
+                code = excluded.code
             """,
             (
                 url,
@@ -125,6 +174,12 @@ def cache_set(
                 json.dumps(tags or []),
                 fetched_at,
                 ttl_days,
+                int(needs_vision),
+                like_count,
+                play_count,
+                json.dumps(saved_collection_ids or []),
+                media_type,
+                code,
             ),
         )
 

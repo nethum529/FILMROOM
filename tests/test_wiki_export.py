@@ -58,6 +58,12 @@ def test_export_wiki_data_writes_cache_posts(monkeypatch, tmp_path):
         "view_count",
         "tags",
         "fetched_at",
+        "needs_vision",
+        "like_count",
+        "play_count",
+        "saved_collection_ids",
+        "media_type",
+        "code",
     }
     assert isinstance(data["posts"][0]["tags"], list)
     assert data["posts"] == cache.cache_get_all()
